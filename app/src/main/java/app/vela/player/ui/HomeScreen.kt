@@ -20,10 +20,9 @@ fun HomeScreen(
     onOpenVideo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val background = if (state is PlaybackState.Ready) Color.Transparent else Color.Black
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black),
+        modifier = modifier.fillMaxSize().background(background),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

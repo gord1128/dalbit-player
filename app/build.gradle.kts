@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "app.vela.player"
     compileSdk = 37
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "app.vela.player"
@@ -15,6 +16,16 @@ android {
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments += "-DVELA_MPV_ROOT=/private/tmp/vela-native-build/mpv-android/buildscripts/prefix/arm64"
+            }
+        }
     }
 
     buildTypes {
@@ -29,6 +40,19 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            buildStagingDirectory = file("/private/tmp/vela-cxx")
+        }
+    }
+
+    sourceSets {
+        getByName("main").jniLibs.directories.add(
+            "/private/tmp/vela-native-build/runtime-libs",
+        )
     }
 
     testOptions {

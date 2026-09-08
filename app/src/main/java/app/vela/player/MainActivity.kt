@@ -7,12 +7,13 @@ import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
-import app.vela.player.playback.PlaybackController
+import app.vela.player.playback.LibMpvPlaybackController
 import app.vela.player.playback.PlayerViewModel
 import app.vela.player.ui.VelaApp
 
 class MainActivity : ComponentActivity() {
-    private val viewModel = PlayerViewModel(PlaceholderPlaybackController)
+    private val playbackController = LibMpvPlaybackController()
+    private val viewModel = PlayerViewModel(playbackController)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -23,6 +24,8 @@ class MainActivity : ComponentActivity() {
             VelaApp(
                 viewModel = viewModel,
                 onOpenVideo = { openDocument.launch(arrayOf("video/*")) },
+                onSurfaceCreated = playbackController::attachSurface,
+                onSurfaceDestroyed = playbackController::detachSurface,
             )
         }
     }
@@ -50,9 +53,8 @@ class MainActivity : ComponentActivity() {
         if (nameColumn >= 0 && cursor.moveToFirst()) cursor.getString(nameColumn) else null
     } ?: "선택한 영상"
 
-    private object PlaceholderPlaybackController : PlaybackController {
-        override fun load(uri: Uri): Result<Unit> = Result.success(Unit)
-
-        override fun setPaused(paused: Boolean) = Unit
+    override fun onDestroy() {
+        playbackController.destroy()
+        super.onDestroy()
     }
 }
