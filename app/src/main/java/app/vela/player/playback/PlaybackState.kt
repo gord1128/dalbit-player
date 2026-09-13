@@ -18,4 +18,6 @@ sealed interface PlaybackState {
         val displayName: String,
         val message: String,
     ) : PlaybackState
+
+    data class Ended(val uri: Uri, val displayName: String) : PlaybackState
 }

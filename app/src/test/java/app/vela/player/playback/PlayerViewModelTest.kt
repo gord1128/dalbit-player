@@ -11,7 +11,18 @@ import org.robolectric.annotation.Config
 @Config(sdk = [31])
 class PlayerViewModelTest {
     @Test
-    fun `opening a URI asks controller to load and exposes ready media`() {
+    fun `an engine lost after accepting media becomes an error instead of loading forever`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        val uri = Uri.parse("content://media/external/video/media/42")
+        viewModel.openMedia(uri, "sample.mp4")
+        controller.status = PlaybackStatus.Empty
+        viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Failed(uri, "sample.mp4", "이 영상을 열 수 없습니다"), viewModel.state.value)
+    }
+
+    @Test
+    fun `accepted load stays loading until native playback is confirmed`() {
         val controller = FakePlaybackController()
         val viewModel = PlayerViewModel(controller)
         val uri = Uri.parse("content://media/external/video/media/42")
@@ -20,9 +31,40 @@ class PlayerViewModelTest {
 
         assertEquals(listOf(uri), controller.loadedUris)
         assertEquals(
-            PlaybackState.Ready(uri, "sample.mp4", isPlaying = false),
+            PlaybackState.Loading,
             viewModel.state.value,
         )
+    }
+
+    @Test
+    fun `native playback pause eof and late failure drive the screen`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        val uri = Uri.parse("content://media/external/video/media/42")
+        viewModel.openMedia(uri, "sample.mp4")
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Ready(uri, "sample.mp4", true), viewModel.state.value)
+        controller.status = PlaybackStatus.Paused
+        viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Ready(uri, "sample.mp4", false), viewModel.state.value)
+        controller.status = PlaybackStatus.Ended
+        viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Ended(uri, "sample.mp4"), viewModel.state.value)
+        controller.status = PlaybackStatus.Failed
+        viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Failed(uri, "sample.mp4", "이 영상을 열 수 없습니다"), viewModel.state.value)
+    }
+
+    @Test
+    fun `polling cannot overwrite an immediate load failure with old playback`() {
+        val controller = FakePlaybackController(Result.failure(IllegalStateException("load")))
+        val viewModel = PlayerViewModel(controller)
+        val uri = Uri.parse("content://media/external/video/media/42")
+        viewModel.openMedia(uri, "sample.mp4")
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Failed(uri, "sample.mp4", "이 영상을 열 수 없습니다"), viewModel.state.value)
     }
 
     @Test
@@ -45,10 +87,15 @@ class PlayerViewModelTest {
         val viewModel = PlayerViewModel(controller)
         val uri = Uri.parse("content://media/external/video/media/42")
         viewModel.openMedia(uri, "sample.mp4")
+        controller.status = PlaybackStatus.Paused
+        viewModel.refreshPlaybackState()
 
         viewModel.togglePlayback()
 
         assertEquals(listOf(false), controller.pausedValues)
+        assertEquals(PlaybackState.Ready(uri, "sample.mp4", isPlaying = false), viewModel.state.value)
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
         assertEquals(PlaybackState.Ready(uri, "sample.mp4", isPlaying = true), viewModel.state.value)
     }
 
@@ -57,6 +104,9 @@ class PlayerViewModelTest {
     ) : PlaybackController {
         val loadedUris = mutableListOf<Uri>()
         val pausedValues = mutableListOf<Boolean>()
+        var status = PlaybackStatus.Loading
+
+        override fun playbackStatus(): PlaybackStatus = status
 
         override fun load(uri: Uri): Result<Unit> {
             loadedUris += uri

@@ -1,7 +1,7 @@
 package app.vela.player.ui
 
 import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.vela.player.playback.PlaybackState
@@ -27,7 +27,7 @@ class HomeScreenTest {
     }
 
     @Test
-    fun ready_state_shows_media_name_and_engine_status() {
+    fun ready_state_shows_media_name_and_actual_paused_status() {
         composeRule.setContent {
             HomeScreen(
                 state = PlaybackState.Ready(
@@ -40,6 +40,7 @@ class HomeScreenTest {
         }
 
         composeRule.onNodeWithText("sample.mp4").assertExists()
-        composeRule.onNodeWithText("재생 엔진 준비 중").assertExists()
+        composeRule.onNodeWithText("일시정지됨").assertExists()
+        composeRule.onNodeWithText("재생").assertHasClickAction()
     }
 }

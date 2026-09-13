@@ -1,14 +1,25 @@
 package app.vela.player.playback
 
+import android.content.Context
 import android.view.Surface
+import org.json.JSONArray
 
 internal interface NativeMpvBridge {
     fun initialize(): Boolean
     fun load(uri: String): Boolean
     fun setPaused(paused: Boolean): Boolean
     fun attachSurface(surface: Surface): Boolean
+    fun resizeSurface(width: Int, height: Int): Boolean
     fun detachSurface()
     fun destroy()
+    fun playbackStatus(): PlaybackStatus
+    fun timeline(): PlaybackTimeline = PlaybackTimeline()
+    fun seekTo(seconds: Double): Boolean = false
+
+    fun tracks(): List<MediaTrack> = emptyList()
+    fun addSubtitle(uri: String): Boolean = false
+    fun selectTrack(type: String, id: Long?): Boolean = false
+    fun setOption(name: String, value: String): Boolean = false
 }
 
 internal object NativeMpv : NativeMpvBridge {
@@ -17,13 +28,66 @@ internal object NativeMpv : NativeMpvBridge {
             .forEach(System::loadLibrary)
     }.exceptionOrNull()
 
+    fun configure(context: Context): Boolean =
+        loadFailure == null && nativeConfigure(context.applicationContext)
+
     override fun initialize(): Boolean = loadFailure == null && nativeInitialize()
 
     override fun load(uri: String): Boolean = loadFailure == null && nativeLoad(uri)
 
     override fun setPaused(paused: Boolean): Boolean = loadFailure == null && nativeSetPaused(paused)
 
+    override fun playbackStatus(): PlaybackStatus =
+        if (loadFailure == null) PlaybackStatus.fromNative(nativePlaybackStatus()) else PlaybackStatus.Failed
+
+    override fun timeline(): PlaybackTimeline {
+        if (loadFailure != null) return PlaybackTimeline()
+        val values = nativeTimeline() ?: return PlaybackTimeline()
+        if (values.size != 3) return PlaybackTimeline()
+        return PlaybackTimeline(
+            positionSeconds = values[0].takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            durationSeconds = values[1].takeIf { it.isFinite() && it > 0.0 },
+            seekable = values[2] == 1.0,
+        )
+    }
+
+    override fun seekTo(seconds: Double): Boolean =
+        loadFailure == null && seconds.isFinite() && nativeSeekTo(seconds)
+
+    override fun tracks(): List<MediaTrack> {
+        if (loadFailure != null) return emptyList()
+        val bytes = nativeTracks() ?: return emptyList()
+        return runCatching {
+            val entries = JSONArray(bytes.toString(Charsets.UTF_8))
+            buildList {
+                for (index in 0 until entries.length()) {
+                    val track = entries.optJSONObject(index) ?: continue
+                    val type = track.optString("type")
+                    val id = track.optLong("id", -1)
+                    if (id < 0 || type !in listOf("audio", "sub")) continue
+                    add(MediaTrack(id, type, track.optString("title"),
+                        track.optString("language").takeIf { it.isNotBlank() },
+                        track.optBoolean("selected"), track.optBoolean("external")))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    override fun addSubtitle(uri: String): Boolean =
+        loadFailure == null && uri.isNotBlank() && '\u0000' !in uri && nativeAddSubtitle(uri)
+
+    override fun selectTrack(type: String, id: Long?): Boolean =
+        loadFailure == null && type in listOf("audio", "sub") &&
+            (id != null && id >= 0 || type == "sub" && id == null) &&
+            nativeSelectTrack(type, id ?: -1)
+
+    override fun setOption(name: String, value: String): Boolean =
+        loadFailure == null && '\u0000' !in name && '\u0000' !in value && nativeSetOption(name, value)
+
     override fun attachSurface(surface: Surface): Boolean = loadFailure == null && nativeAttachSurface(surface)
+
+    override fun resizeSurface(width: Int, height: Int): Boolean =
+        loadFailure == null && nativeResizeSurface(width, height)
 
     override fun detachSurface() {
         if (loadFailure == null) nativeDetachSurface()
@@ -33,10 +97,19 @@ internal object NativeMpv : NativeMpvBridge {
         if (loadFailure == null) nativeDestroy()
     }
 
+    private external fun nativeTracks(): ByteArray?
+    private external fun nativeAddSubtitle(uri: String): Boolean
+    private external fun nativeSelectTrack(type: String, id: Long): Boolean
+    private external fun nativeSetOption(name: String, value: String): Boolean
     private external fun nativeInitialize(): Boolean
+    private external fun nativeConfigure(context: Context): Boolean
     private external fun nativeLoad(uri: String): Boolean
     private external fun nativeSetPaused(paused: Boolean): Boolean
     private external fun nativeAttachSurface(surface: Surface): Boolean
+    private external fun nativeResizeSurface(width: Int, height: Int): Boolean
     private external fun nativeDetachSurface()
     private external fun nativeDestroy()
+    private external fun nativePlaybackStatus(): Int
+    private external fun nativeTimeline(): DoubleArray?
+    private external fun nativeSeekTo(seconds: Double): Boolean
 }

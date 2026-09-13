@@ -16,17 +16,29 @@ fun VelaApp(
     onOpenVideo: () -> Unit,
     onSurfaceCreated: (Surface) -> Unit,
     onSurfaceDestroyed: () -> Unit,
+    onSurfaceResized: (Int, Int) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
+    val timeline by viewModel.timeline.collectAsState()
+    val controlError by viewModel.controlError.collectAsState()
 
     MaterialTheme {
         Box(Modifier.fillMaxSize()) {
             VideoSurface(
                 onSurfaceCreated = onSurfaceCreated,
                 onSurfaceDestroyed = onSurfaceDestroyed,
+                onSurfaceResized = onSurfaceResized,
                 modifier = Modifier.fillMaxSize(),
             )
-            HomeScreen(state = state, onOpenVideo = onOpenVideo)
+            HomeScreen(
+                state = state,
+                onOpenVideo = onOpenVideo,
+                onTogglePlayback = viewModel::togglePlayback,
+                timeline = timeline,
+                onSeekTo = viewModel::seekTo,
+                onReplay = viewModel::replay,
+                controlError = controlError,
+            )
         }
     }
 }

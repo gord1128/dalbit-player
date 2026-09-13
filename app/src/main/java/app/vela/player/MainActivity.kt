@@ -3,20 +3,53 @@ package app.vela.player
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import app.vela.player.playback.LibMpvPlaybackController
+import app.vela.player.playback.NativeMpv
 import app.vela.player.playback.PlayerViewModel
 import app.vela.player.ui.VelaApp
 
 class MainActivity : ComponentActivity() {
-    private val playbackController = LibMpvPlaybackController()
-    private val viewModel = PlayerViewModel(playbackController)
+    private lateinit var viewModel: PlayerViewModel
+    private var hostToken = 0L
+    private val stateHandler = Handler(Looper.getMainLooper())
+    private val refreshPlaybackState = object : Runnable {
+        override fun run() {
+            viewModel.refreshPlaybackState()
+            stateHandler.postDelayed(this, 250)
+        }
+    }
+
+    override fun onStart() {
+        viewModel.startHost(hostToken)
+        super.onStart()
+        stateHandler.post(refreshPlaybackState)
+    }
+
+    override fun onStop() {
+        stateHandler.removeCallbacks(refreshPlaybackState)
+        viewModel.stopHost(hostToken, isChangingConfigurations)
+        super.onStop()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        NativeMpv.configure(applicationContext)
+        viewModel = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass == PlayerViewModel::class.java)
+                @Suppress("UNCHECKED_CAST")
+                return PlayerViewModel(LibMpvPlaybackController()) as T
+            }
+        })[PlayerViewModel::class.java]
+        hostToken = viewModel.bindHost()
         val openDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             uri?.let(::openMedia)
         }
@@ -24,8 +57,13 @@ class MainActivity : ComponentActivity() {
             VelaApp(
                 viewModel = viewModel,
                 onOpenVideo = { openDocument.launch(arrayOf("video/*")) },
-                onSurfaceCreated = playbackController::attachSurface,
-                onSurfaceDestroyed = playbackController::detachSurface,
+                onSurfaceCreated = { surface ->
+                    viewModel.attachSurface(hostToken, surface)
+                },
+                onSurfaceDestroyed = { viewModel.detachSurface(hostToken) },
+                onSurfaceResized = { width, height ->
+                    viewModel.resizeSurface(hostToken, width, height)
+                },
             )
         }
     }
@@ -54,7 +92,7 @@ class MainActivity : ComponentActivity() {
     } ?: "선택한 영상"
 
     override fun onDestroy() {
-        playbackController.destroy()
+        viewModel.retireHost(hostToken)
         super.onDestroy()
     }
 }

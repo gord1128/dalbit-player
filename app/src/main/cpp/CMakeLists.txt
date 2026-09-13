@@ -11,7 +11,13 @@ set_target_properties(mpv PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${VELA_MPV_ROOT}/include"
 )
 
+add_library(avcodec SHARED IMPORTED)
+set_target_properties(avcodec PROPERTIES
+    IMPORTED_LOCATION "${VELA_MPV_ROOT}/lib/libavcodec.so"
+    INTERFACE_INCLUDE_DIRECTORIES "${VELA_MPV_ROOT}/include"
+)
+
 add_library(vela_player SHARED vela_mpv.cpp)
 find_library(android_log_lib log)
 find_library(android_lib android)
-target_link_libraries(vela_player mpv ${android_log_lib} ${android_lib})
+target_link_libraries(vela_player mpv avcodec ${android_log_lib} ${android_lib})
