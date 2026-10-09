@@ -105,7 +105,9 @@ class PlayerViewModel(
         controller.load(uri).fold(
             onSuccess = {
                 acceptedMedia = uri to displayName
-                controller.setPaused(pausePendingLoad)
+                if (pausePendingLoad) {
+                    controller.setPaused(true)
+                }
             },
             onFailure = {
                 mutableState.value = PlaybackState.Failed(uri, displayName, "이 영상을 열 수 없습니다")
