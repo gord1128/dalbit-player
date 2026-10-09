@@ -7,13 +7,18 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun PrecisionScrubber(
@@ -26,6 +31,7 @@ fun PrecisionScrubber(
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
+    var hoverProgress by remember { mutableStateOf<Float?>(null) }
 
     val trackHeight by animateDpAsState(
         targetValue = if (isDragging) 6.dp else 3.dp,
@@ -39,6 +45,24 @@ fun PrecisionScrubber(
         modifier = modifier
             .fillMaxWidth()
             .height(24.dp)
+            .pointerInput(validDuration) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        when (event.type) {
+                            PointerEventType.Move -> {
+                                val pos = event.changes.firstOrNull()?.position?.x
+                                if (pos != null && size.width > 0) {
+                                    hoverProgress = (pos / size.width).coerceIn(0f, 1f)
+                                }
+                            }
+                            PointerEventType.Exit -> {
+                                hoverProgress = null
+                            }
+                        }
+                    }
+                }
+            }
             .pointerInput(validDuration) {
                 detectTapGestures { offset ->
                     val fraction = (offset.x / size.width).coerceIn(0f, 1f)
@@ -108,6 +132,26 @@ fun PrecisionScrubber(
                     .clip(CircleShape)
                     .background(Color.White)
             )
+        }
+
+        // Hover or Drag preview tooltip bubble
+        val previewFraction = if (isDragging) dragProgress else hoverProgress
+        if (previewFraction != null) {
+            val previewSecs = previewFraction * validDuration
+            Box(
+                modifier = Modifier
+                    .offset(x = ((width * previewFraction) - 24.dp).coerceAtLeast(0.dp), y = (-26).dp)
+                    .background(Color(0xCC16161A), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = IinaOscCapsule.formatTime(previewSecs),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }

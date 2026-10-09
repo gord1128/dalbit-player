@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import app.vela.player.playback.PlaybackState
 import app.vela.player.playback.PlaybackTimeline
 import app.vela.player.ui.components.IinaOscCapsule
+import app.vela.player.ui.gestures.PlayerGestureOverlay
+import app.vela.player.ui.gestures.handleKeyEvent
 import kotlinx.coroutines.delay
 
 @Composable
@@ -39,6 +41,11 @@ fun HomeScreen(
     controlError: String? = null,
     onSubtitleMarginChange: (Int) -> Unit = {},
     onOpenInspector: () -> Unit = {},
+    onToggleFullscreen: () -> Unit = {},
+    onToggleSubtitles: () -> Unit = {},
+    onBrightnessChange: (Float) -> Unit = {},
+    onVolumeChange: (Float) -> Unit = {},
+    onVolumeRelative: (Float) -> Unit = {},
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
@@ -79,23 +86,76 @@ fun HomeScreen(
         }
     }.onKeyEvent { event ->
         if (mediaKey == null || event.type != KeyEventType.KeyUp) false
-        else when (event.key) {
-            Key.Spacebar -> { interact(); if (ended != null) onReplay() else onTogglePlayback(); true }
-            Key.DirectionLeft -> {
-                if (timeline.canSeek) { interact(); onSeekTo((timeline.positionSeconds - 5).coerceAtLeast(0.0)); true } else false
+        else handleKeyEvent(
+            key = event.key,
+            onTogglePlayback = { interact(); if (ended != null) onReplay() else onTogglePlayback() },
+            onSeekRelative = { delta ->
+                if (timeline.canSeek) {
+                    interact()
+                    val dur = timeline.durationSeconds ?: Double.MAX_VALUE
+                    val target = (timeline.positionSeconds + delta).coerceIn(0.0, dur)
+                    onSeekTo(target)
+                }
+            },
+            onVolumeRelative = { delta ->
+                interact()
+                onVolumeRelative(delta)
+            },
+            onToggleFullscreen = {
+                interact()
+                onToggleFullscreen()
+            },
+            onToggleInspector = {
+                interact()
+                inspectorOpen = !inspectorOpen
+            },
+            onToggleSubtitles = {
+                interact()
+                onToggleSubtitles()
+            },
+            onClosePanels = {
+                interact()
+                if (inspectorOpen) inspectorOpen = false
             }
-            Key.DirectionRight -> {
-                if (timeline.canSeek) { interact(); onSeekTo(timeline.positionSeconds + 5); true } else false
-            }
-            Key.I -> { interact(); inspectorOpen = !inspectorOpen; true }
-            else -> false
-        }
+        )
     }.focusRequester(focusRequester).focusable()) {
         if (mediaKey != null) {
-            Box(Modifier.fillMaxSize().clickable {
-                controlsVisible = !controlsVisible
-                interaction++
-            }.semantics { contentDescription = if (controlsVisible) "재생 조작 숨기기" else "재생 조작 표시" })
+            var screenBrightness by remember { mutableFloatStateOf(0.7f) }
+            var screenVolume by remember { mutableFloatStateOf(1.0f) }
+
+            PlayerGestureOverlay(
+                onSingleTap = {
+                    controlsVisible = !controlsVisible
+                    interaction++
+                },
+                onDoubleTapSeek = { delta ->
+                    if (timeline.canSeek) {
+                        interact()
+                        val dur = timeline.durationSeconds ?: Double.MAX_VALUE
+                        val target = (timeline.positionSeconds + delta).coerceIn(0.0, dur)
+                        onSeekTo(target)
+                    }
+                },
+                onSeekRelative = { delta ->
+                    if (timeline.canSeek) {
+                        interact()
+                        val dur = timeline.durationSeconds ?: Double.MAX_VALUE
+                        val target = (timeline.positionSeconds + delta).coerceIn(0.0, dur)
+                        onSeekTo(target)
+                    }
+                },
+                onBrightnessChange = { b ->
+                    screenBrightness = b
+                    onBrightnessChange(b)
+                },
+                onVolumeChange = { v ->
+                    screenVolume = v
+                    onVolumeChange(v)
+                },
+                currentBrightness = screenBrightness,
+                currentVolume = screenVolume,
+                modifier = Modifier.fillMaxSize().semantics { contentDescription = if (controlsVisible) "재생 조작 숨기기" else "재생 조작 표시" }
+            )
             if (controlsVisible || ready?.isPlaying != true || accessible) {
                 IinaOscCapsule(
                     playing = ready?.isPlaying == true,

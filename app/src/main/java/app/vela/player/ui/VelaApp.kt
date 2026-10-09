@@ -17,6 +17,10 @@ fun VelaApp(
     onSurfaceCreated: (Surface) -> Unit,
     onSurfaceDestroyed: () -> Unit,
     onSurfaceResized: (Int, Int) -> Unit,
+    onToggleFullscreen: () -> Unit = {},
+    onBrightnessChange: (Float) -> Unit = {},
+    onVolumeChange: (Float) -> Unit = {},
+    onVolumeRelative: (Float) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsState()
     val timeline by viewModel.timeline.collectAsState()
@@ -38,6 +42,11 @@ fun VelaApp(
                 onSeekTo = viewModel::seekTo,
                 onReplay = viewModel::replay,
                 controlError = controlError,
+                onSubtitleMarginChange = viewModel::setSubtitleMarginY,
+                onToggleFullscreen = onToggleFullscreen,
+                onBrightnessChange = onBrightnessChange,
+                onVolumeChange = onVolumeChange,
+                onVolumeRelative = onVolumeRelative,
             )
         }
     }

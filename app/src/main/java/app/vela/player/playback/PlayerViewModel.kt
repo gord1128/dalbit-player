@@ -159,4 +159,8 @@ class PlayerViewModel(
             openMedia(ended.uri, ended.displayName)
         }
     }
+
+    fun setSubtitleMarginY(margin: Int) {
+        controller.setSubtitleMarginY(margin)
+    }
 }
