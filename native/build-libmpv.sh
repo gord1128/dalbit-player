@@ -3,7 +3,7 @@ set -euo pipefail
 
 readonly project_root="$(cd "$(dirname "$0")/.." && pwd)"
 readonly vendor_root="$project_root/native/vendor/mpv-android"
-readonly build_root="${VELA_NATIVE_BUILD_ROOT:-/private/tmp/vela-native-build}"
+readonly build_root="${VELA_NATIVE_BUILD_ROOT:-$project_root/.native-build}"
 readonly source_root="$build_root/mpv-android"
 readonly runtime_lib_root="$build_root/runtime-libs/arm64-v8a"
 readonly sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"

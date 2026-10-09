@@ -22,6 +22,8 @@ fun VelaApp(
     onVolumeChange: (Float) -> Unit = {},
     onVolumeRelative: (Float) -> Unit = {},
 ) {
+    val shader by viewModel.shader.collectAsState()
+    val deband by viewModel.deband.collectAsState()
     val state by viewModel.state.collectAsState()
     val timeline by viewModel.timeline.collectAsState()
     val controlError by viewModel.controlError.collectAsState()
@@ -36,6 +38,10 @@ fun VelaApp(
             )
             HomeScreen(
                 state = state,
+                currentShader = shader,
+                onSelectShader = viewModel::selectShader,
+                debandEnabled = deband,
+                onToggleDeband = viewModel::setDeband,
                 onOpenVideo = onOpenVideo,
                 onTogglePlayback = viewModel::togglePlayback,
                 timeline = timeline,

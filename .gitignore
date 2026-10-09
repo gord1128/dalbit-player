@@ -6,3 +6,4 @@ app/.cxx/
 local.properties
 *.iml
 native/vendor/
+.native-build/

@@ -2,6 +2,7 @@ package app.vela.player.net
 
 import android.net.Uri
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -16,6 +17,44 @@ import java.nio.charset.Charset
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31])
 class SmbPlaybackManagerTest {
+    @Test
+    fun `overlapping preparations cannot authenticate or bind concurrently`() = runBlocking {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val secondEntered = java.util.concurrent.CountDownLatch(1)
+        val counter = java.util.concurrent.atomic.AtomicInteger()
+        val manager = SmbPlaybackManager(customCacheDir = tempFolder.newFolder(), serverPort = 18921,
+            clientFactory = {
+                val index = counter.incrementAndGet()
+                object : SmbDataSource by mockDataSource, Closeable {
+                    override fun getFileSize(path: String): Long {
+                        if (index == 1) {
+                            entered.countDown()
+                            check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        } else secondEntered.countDown()
+                        return 1000L
+                    }
+                    override fun close() {}
+                }
+            })
+        val first = async(kotlinx.coroutines.Dispatchers.IO) {
+            manager.prepareSmbStream(Uri.parse("smb://nas/Storage/conan.mkv"))
+        }
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val second = async(kotlinx.coroutines.Dispatchers.IO) {
+                manager.prepareSmbStream(Uri.parse("smb://nas/Storage/conan.mkv"))
+            }
+            try {
+                org.junit.Assert.assertFalse("second preparation entered while first was blocked",
+                    secondEntered.await(300, java.util.concurrent.TimeUnit.MILLISECONDS))
+            } finally { release.countDown() }
+            first.await()
+            second.await()
+            Unit
+        } finally { release.countDown(); manager.stop() }
+    }
+
 
     @get:Rule
     val tempFolder = TemporaryFolder()

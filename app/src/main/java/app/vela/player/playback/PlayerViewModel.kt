@@ -2,6 +2,11 @@ package app.vela.player.playback
 
 import android.net.Uri
 import android.view.Surface
+import androidx.lifecycle.viewModelScope
+import app.vela.player.net.SmbStreamResult
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -9,6 +14,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 class PlayerViewModel(
     private val controller: PlaybackController,
+    private val prepareSmb: (suspend (Uri) -> SmbStreamResult)? = null,
+    private val closeSmb: () -> Unit = {},
+    private val applyShader: (ShaderPreset, Boolean) -> Boolean = { _, _ -> false },
 ) : ViewModel() {
     // Only generation/visibility markers survive recreation; no Activity or Surface is retained.
     private var hostGeneration = 0L
@@ -66,6 +74,8 @@ class PlayerViewModel(
     override fun onCleared() {
         hostStarted = false
         ++hostGeneration
+        preparationJob?.cancel()
+        closeSmb()
         surfaceController?.destroy()
         super.onCleared()
     }
@@ -73,6 +83,25 @@ class PlayerViewModel(
     private val mutableState = MutableStateFlow<PlaybackState>(PlaybackState.Empty)
     private val mutableTimeline = MutableStateFlow(PlaybackTimeline())
     private val mutableControlError = MutableStateFlow<String?>(null)
+    private var preparationJob: Job? = null
+    private var mediaGeneration = 0L
+    private var preparedUri: Uri? = null
+    private var pendingSubtitles = emptyList<String>()
+    private val mutableShader = MutableStateFlow(ShaderPreset.None)
+    private val mutableDeband = MutableStateFlow(false)
+    val shader: StateFlow<ShaderPreset> = mutableShader.asStateFlow()
+    val deband: StateFlow<Boolean> = mutableDeband.asStateFlow()
+
+    fun selectShader(preset: ShaderPreset) {
+        if (applyShader(preset, mutableDeband.value)) mutableShader.value = preset
+        else mutableControlError.value = "셰이더를 적용할 수 없습니다"
+    }
+
+    fun setDeband(enabled: Boolean) {
+        if (applyShader(mutableShader.value, enabled)) mutableDeband.value = enabled
+        else mutableControlError.value = "Deband를 적용할 수 없습니다"
+    }
+
     private var pendingMedia: Pair<Uri, String>? = null
     private var acceptedMedia: Pair<Uri, String>? = null
 
@@ -81,13 +110,43 @@ class PlayerViewModel(
     val controlError: StateFlow<String?> = mutableControlError.asStateFlow()
 
     fun openMedia(uri: Uri, displayName: String) {
+        preparationJob?.cancel()
+        val generation = ++mediaGeneration
+        preparedUri = null
+        pendingSubtitles = emptyList()
         pausePendingLoad = false
         mutableTimeline.value = PlaybackTimeline()
         mutableControlError.value = null
         mutableState.value = PlaybackState.Loading
         acceptedMedia = null
-        pendingMedia = uri to displayName
-        startPendingMedia()
+        pendingMedia = null
+        if (uri.scheme == "smb") {
+            val prepare = prepareSmb
+            if (prepare == null) {
+                mutableState.value = PlaybackState.Failed(uri, displayName, "SMB 연결을 준비할 수 없습니다")
+                return
+            }
+            preparationJob = viewModelScope.launch {
+                try {
+                    val result = prepare(uri)
+                    if (generation != mediaGeneration) return@launch
+                    preparedUri = result.streamUri
+                    pendingSubtitles = result.subtitleFiles.map { it.absolutePath }
+                    pendingMedia = uri to displayName
+                    startPendingMedia()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (generation == mediaGeneration) {
+                        mutableState.value = PlaybackState.Failed(uri, displayName, "SMB 영상을 열 수 없습니다")
+                    }
+                }
+            }
+        } else {
+            closeSmb()
+            pendingMedia = uri to displayName
+            startPendingMedia()
+        }
     }
 
     private fun startPendingMedia() {
@@ -102,7 +161,7 @@ class PlayerViewModel(
             SurfaceStatus.Ready -> Unit
         }
         pendingMedia = null
-        controller.load(uri).fold(
+        controller.load(preparedUri ?: uri).fold(
             onSuccess = {
                 acceptedMedia = uri to displayName
                 if (pausePendingLoad) {
@@ -130,6 +189,12 @@ class PlayerViewModel(
                 acceptedMedia = null
                 PlaybackState.Failed(uri, displayName, "이 영상을 열 수 없습니다")
             }
+        }
+        if (mutableState.value is PlaybackState.Ready && pendingSubtitles.isNotEmpty()) {
+            pendingSubtitles.forEach { subtitle ->
+                if (!controller.addSubtitle(subtitle)) mutableControlError.value = "외부 자막을 불러올 수 없습니다"
+            }
+            pendingSubtitles = emptyList()
         }
         mutableTimeline.value = if (mutableState.value is PlaybackState.Ready || mutableState.value is PlaybackState.Ended)
             controller.timeline() else PlaybackTimeline()

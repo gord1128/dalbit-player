@@ -276,6 +276,20 @@ Java_app_vela_player_playback_NativeMpv_nativeTimeline(JNIEnv* env, jobject) {
             std::isfinite(duration) && duration > 0.0) values[1] = duration;
         if (mpv_get_property(mpv, "seekable", MPV_FORMAT_FLAG, &seekable) >= 0)
             values[2] = seekable ? 1.0 : 0.0;
+#ifndef NDEBUG
+        // Sample counters every ~10s of UI polling for on-device verification.
+        // An unavailable counter stays -1 and must not be reported as zero.
+        static unsigned stats_poll_count = 0;
+        if (++stats_poll_count % 40 == 0) {
+            int64_t decoder_drops = -1;
+            int64_t vo_drops = -1;
+            mpv_get_property(mpv, "decoder-frame-drop-count", MPV_FORMAT_INT64, &decoder_drops);
+            mpv_get_property(mpv, "frame-drop-count", MPV_FORMAT_INT64, &vo_drops);
+            __android_log_print(ANDROID_LOG_INFO, "VelaMpv",
+                "stats position=%.3f decoder-drops=%lld vo-drops=%lld", values[0],
+                static_cast<long long>(decoder_drops), static_cast<long long>(vo_drops));
+        }
+#endif
     }
     jdoubleArray result = env->NewDoubleArray(3);
     if (result != nullptr) env->SetDoubleArrayRegion(result, 0, 3, values);

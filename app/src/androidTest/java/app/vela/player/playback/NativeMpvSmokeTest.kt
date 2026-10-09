@@ -13,6 +13,44 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NativeMpvSmokeTest {
     @Test
+    fun activity_recreation_preserves_intent_media_position() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val file = java.io.File(instrumentation.targetContext.cacheDir, "seek-recreation-30s.mp4")
+        instrumentation.context.assets.open("seek-recreation-30s.mp4").use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
+        NativeMpv.destroy()
+        try {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val intent = android.content.Intent(context, app.vela.player.MainActivity::class.java)
+                .setData(android.net.Uri.fromFile(file))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            androidx.test.core.app.ActivityScenario.launch<app.vela.player.MainActivity>(intent).use { scenario ->
+                val loadDeadline = android.os.SystemClock.elapsedRealtime() + 5000
+                while (NativeMpv.playbackStatus() !in listOf(PlaybackStatus.Playing, PlaybackStatus.Paused) &&
+                    android.os.SystemClock.elapsedRealtime() < loadDeadline) android.os.SystemClock.sleep(20)
+                assertTrue("media loaded", NativeMpv.playbackStatus() in listOf(PlaybackStatus.Playing, PlaybackStatus.Paused))
+                assertTrue(NativeMpv.setPaused(true))
+                val seekDeadline = android.os.SystemClock.elapsedRealtime() + 5000
+                var seekAccepted = NativeMpv.seekTo(10.0)
+                while (!seekAccepted && android.os.SystemClock.elapsedRealtime() < seekDeadline) {
+                    android.os.SystemClock.sleep(20)
+                    seekAccepted = NativeMpv.seekTo(10.0)
+                }
+                assertTrue("stable surface accepts seek: ${NativeMpv.timeline()}", seekAccepted)
+                val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+                while (NativeMpv.timeline().positionSeconds < 9.0 && android.os.SystemClock.elapsedRealtime() < deadline) {
+                    android.os.SystemClock.sleep(20)
+                }
+                assertTrue("seek reached ten seconds", NativeMpv.timeline().positionSeconds >= 9.0)
+                scenario.recreate()
+                android.os.SystemClock.sleep(1000)
+                assertTrue("recreation must not reload the intent at zero", NativeMpv.timeline().positionSeconds >= 9.0)
+            }
+        } finally { NativeMpv.destroy(); file.delete() }
+    }
+
+    @Test
     fun surface_size_updates_reject_invalid_or_detached_windows() {
         withInitializedEngine {
             assertTrue(NativeMpv.resizeSurface(1280, 720))

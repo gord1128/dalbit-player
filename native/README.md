@@ -19,7 +19,8 @@ the exact licenses for every built dependency and include all required notices.
 
 ## Build boundary
 
-Native dependencies and build output must remain under `/private/tmp`; do not
-write generated prefixes or object files to this repository or the external
-SSD. The build script must check out every dependency to the exact revision
+Native dependencies and build output are stored in the ignored `.native-build/`
+directory on the external development drive. Set `VELA_NATIVE_BUILD_ROOT` for
+the native script and `-PvelaNativeBuildRoot` for Gradle to use another existing
+external build directory. Gradle caches retain their managed internal location. The build script must check out every dependency to the exact revision
 recorded for the selected reference build before compiling.

@@ -20,7 +20,18 @@ import androidx.compose.ui.unit.sp
 import app.vela.player.playback.PlaybackTimeline
 
 object IinaOscCapsule {
-    fun calculateSubtitleMargin(visible: Boolean): Int = if (visible) 80 else 20
+    fun calculateSubtitleMargin(
+        visible: Boolean,
+        controlsOuterHeightPx: Int = 0,
+        viewportHeightPx: Int = 0,
+        clearancePx: Int = 0
+    ): Int {
+        if (!visible) return 20
+        if (controlsOuterHeightPx <= 0 || viewportHeightPx <= 0) return 80
+        val targetPx = controlsOuterHeightPx + clearancePx
+        val scaled = kotlin.math.ceil(targetPx.toDouble() * 720.0 / viewportHeightPx.toDouble()).toInt()
+        return maxOf(80, scaled)
+    }
 
     fun formatTime(seconds: Double): String {
         if (!seconds.isFinite() || seconds < 0) return "00:00"

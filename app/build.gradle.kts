@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val nativeBuildRoot = rootProject.file(providers.gradleProperty("velaNativeBuildRoot").getOrElse(".native-build"))
+
 android {
     namespace = "app.vela.player"
     compileSdk = 37
@@ -23,7 +25,7 @@ android {
 
         externalNativeBuild {
             cmake {
-                arguments += "-DVELA_MPV_ROOT=/private/tmp/vela-native-build/mpv-android/buildscripts/prefix/arm64"
+                arguments += "-DVELA_MPV_ROOT=${nativeBuildRoot}/mpv-android/buildscripts/prefix/arm64"
             }
         }
     }
@@ -45,13 +47,13 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
-            buildStagingDirectory = file("/private/tmp/vela-cxx")
+            buildStagingDirectory = file("${nativeBuildRoot}/cxx")
         }
     }
 
     sourceSets {
         getByName("main").jniLibs.directories.add(
-            "/private/tmp/vela-native-build/runtime-libs",
+            "${nativeBuildRoot}/runtime-libs",
         )
     }
 
@@ -61,7 +63,7 @@ android {
 }
 
 layout.buildDirectory.set(
-    file(providers.gradleProperty("velaBuildDir").getOrElse("/private/tmp/vela-build/app")),
+    file(providers.gradleProperty("velaBuildDir").getOrElse("build")),
 )
 
 dependencies {

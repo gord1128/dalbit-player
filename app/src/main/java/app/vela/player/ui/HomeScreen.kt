@@ -28,6 +28,9 @@ import app.vela.player.ui.components.IinaOscCapsule
 import app.vela.player.ui.gestures.PlayerGestureOverlay
 import app.vela.player.ui.gestures.handleKeyEvent
 import kotlinx.coroutines.delay
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+
 
 @Composable
 fun HomeScreen(
@@ -46,6 +49,10 @@ fun HomeScreen(
     onBrightnessChange: (Float) -> Unit = {},
     onVolumeChange: (Float) -> Unit = {},
     onVolumeRelative: (Float) -> Unit = {},
+    currentShader: app.vela.player.playback.ShaderPreset = app.vela.player.playback.ShaderPreset.None,
+    onSelectShader: (app.vela.player.playback.ShaderPreset) -> Unit = {},
+    debandEnabled: Boolean = false,
+    onToggleDeband: (Boolean) -> Unit = {},
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
@@ -70,12 +77,25 @@ fun HomeScreen(
     }
 
     var inspectorOpen by remember(mediaKey) { mutableStateOf(false) }
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+    var oscOuterHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val clearancePx = with(density) { 12.dp.roundToPx() }
 
-    LaunchedEffect(controlsVisible) {
-        onSubtitleMarginChange(IinaOscCapsule.calculateSubtitleMargin(controlsVisible))
+    val capsuleActuallyVisible = mediaKey != null && (controlsVisible || ready?.isPlaying != true || accessible)
+
+    LaunchedEffect(capsuleActuallyVisible, oscOuterHeightPx, viewportHeightPx, clearancePx) {
+        onSubtitleMarginChange(
+            IinaOscCapsule.calculateSubtitleMargin(
+                visible = capsuleActuallyVisible,
+                controlsOuterHeightPx = oscOuterHeightPx,
+                viewportHeightPx = viewportHeightPx,
+                clearancePx = clearancePx
+            )
+        )
     }
 
-    Box(modifier.fillMaxSize().pointerInput(mediaKey) {
+    Box(modifier.fillMaxSize().onSizeChanged { viewportHeightPx = it.height }.pointerInput(mediaKey) {
         awaitPointerEventScope {
             while (true) {
                 if (awaitPointerEvent().type == PointerEventType.Move) {
@@ -156,29 +176,37 @@ fun HomeScreen(
                 currentVolume = screenVolume,
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = if (controlsVisible) "재생 조작 숨기기" else "재생 조작 표시" }
             )
-            if (controlsVisible || ready?.isPlaying != true || accessible) {
-                IinaOscCapsule(
-                    playing = ready?.isPlaying == true,
-                    timeline = timeline,
-                    onTogglePlay = { interact(); if (ended != null) onReplay() else onTogglePlayback() },
-                    onSeekTo = { interact(); onSeekTo(it) },
-                    onSeekRelative = { delta ->
-                        interact()
-                        val dur = timeline.durationSeconds ?: Double.MAX_VALUE
-                        val target = (timeline.positionSeconds + delta).coerceIn(0.0, dur)
-                        onSeekTo(target)
-                    },
-                    onDragging = { dragging = it; interact() },
-                    onOpenInspector = { interact(); inspectorOpen = !inspectorOpen },
+            if (capsuleActuallyVisible) {
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .onSizeChanged { oscOuterHeightPx = it.height }
                         .safeDrawingPadding()
                         .padding(horizontal = 24.dp, vertical = 24.dp)
-                )
+                ) {
+                    IinaOscCapsule(
+                        playing = ready?.isPlaying == true,
+                        timeline = timeline,
+                        onTogglePlay = { interact(); if (ended != null) onReplay() else onTogglePlayback() },
+                        onSeekTo = { interact(); onSeekTo(it) },
+                        onSeekRelative = { delta ->
+                            interact()
+                            val dur = timeline.durationSeconds ?: Double.MAX_VALUE
+                            val target = (timeline.positionSeconds + delta).coerceIn(0.0, dur)
+                            onSeekTo(target)
+                        },
+                        onDragging = { dragging = it; interact() },
+                        onOpenInspector = { interact(); inspectorOpen = !inspectorOpen },
+                    )
+                }
             }
 
             app.vela.player.ui.components.QuickInspectorDrawer(
                 isOpen = inspectorOpen,
+                currentShader = currentShader,
+                onSelectShader = onSelectShader,
+                debandEnabled = debandEnabled,
+                onToggleDeband = onToggleDeband,
                 onClose = { inspectorOpen = false; interact() },
                 displayName = ready?.displayName ?: ended?.displayName,
                 mediaUri = ready?.uri?.toString() ?: ended?.uri?.toString(),

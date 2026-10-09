@@ -11,6 +11,65 @@ import org.robolectric.annotation.Config
 @Config(sdk = [31])
 class PlayerViewModelTest {
     @Test
+    fun `prepared SMB stream preserves display URI and attaches subtitles only after playback begins`() {
+        val controller = FakePlaybackController()
+        val source = Uri.parse("smb://nas/Storage/movie.mkv")
+        val proxy = Uri.parse("http://127.0.0.1:8920/stream?path=movie.mkv")
+        val subtitle = java.io.File("/cache/movie.smi")
+        val viewModel = PlayerViewModel(controller, prepareSmb = {
+            app.vela.player.net.SmbStreamResult(proxy, listOf(subtitle))
+        })
+        viewModel.openMedia(source, "movie.mkv")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(proxy), controller.loadedUris)
+        assertEquals(emptyList<String>(), controller.subtitles)
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Ready(source, "movie.mkv", true), viewModel.state.value)
+        assertEquals(listOf("/cache/movie.smi"), controller.subtitles)
+        viewModel.refreshPlaybackState()
+        assertEquals(1, controller.subtitles.size)
+    }
+
+    @Test
+    fun `SMB preparation failure does not leave the screen loading or reach native playback`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller, prepareSmb = { throw java.io.IOException("auth") })
+        viewModel.openMedia(Uri.parse("smb://nas/Storage/movie.mkv"), "movie.mkv")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        org.junit.Assert.assertTrue(viewModel.state.value is PlaybackState.Failed)
+        assertEquals(emptyList<Uri>(), controller.loadedUris)
+    }
+
+    @Test
+    fun `shader selection publishes only options accepted by the engine`() {
+        val controller = FakePlaybackController()
+        val calls = mutableListOf<Pair<ShaderPreset, Boolean>>()
+        val viewModel = PlayerViewModel(controller, applyShader = { preset, deband ->
+            calls.add(preset to deband)
+            preset != ShaderPreset.Anime4K
+        })
+        viewModel.selectShader(ShaderPreset.FSR)
+        viewModel.setDeband(true)
+        viewModel.selectShader(ShaderPreset.Anime4K)
+        assertEquals(ShaderPreset.FSR, viewModel.shader.value)
+        assertEquals(true, viewModel.deband.value)
+        assertEquals(listOf(ShaderPreset.FSR to false, ShaderPreset.FSR to true,
+            ShaderPreset.Anime4K to true), calls)
+        org.junit.Assert.assertNotNull(viewModel.controlError.value)
+    }
+
+    @Test
+    fun `SMB requests without a stream preparer fail without reaching native playback`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        val uri = Uri.parse("smb://nas/Storage/movie.mkv")
+        viewModel.openMedia(uri, "movie.mkv")
+        assertEquals(emptyList<Uri>(), controller.loadedUris)
+        org.junit.Assert.assertTrue(viewModel.state.value is PlaybackState.Failed)
+    }
+
+    @Test
     fun `an engine lost after accepting media becomes an error instead of loading forever`() {
         val controller = FakePlaybackController()
         val viewModel = PlayerViewModel(controller)
@@ -102,6 +161,8 @@ class PlayerViewModelTest {
     private class FakePlaybackController(
         private val loadResult: Result<Unit> = Result.success(Unit),
     ) : PlaybackController {
+        val subtitles = mutableListOf<String>()
+        override fun addSubtitle(uri: String): Boolean { subtitles.add(uri); return true }
         val loadedUris = mutableListOf<Uri>()
         val pausedValues = mutableListOf<Boolean>()
         var status = PlaybackStatus.Loading

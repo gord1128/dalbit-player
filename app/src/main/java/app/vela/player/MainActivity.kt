@@ -19,6 +19,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import app.vela.player.net.SmbPlaybackManager
+import app.vela.player.playback.ShaderManager
 import app.vela.player.playback.LibMpvPlaybackController
 import app.vela.player.playback.NativeMpv
 import app.vela.player.playback.PlaybackState
@@ -56,7 +58,14 @@ class MainActivity : ComponentActivity() {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 require(modelClass == PlayerViewModel::class.java)
                 @Suppress("UNCHECKED_CAST")
-                return PlayerViewModel(LibMpvPlaybackController()) as T
+                val smb = SmbPlaybackManager(applicationContext)
+                val shaders = ShaderManager(applicationContext, NativeMpv)
+                return PlayerViewModel(
+                    LibMpvPlaybackController(),
+                    prepareSmb = smb::prepareSmbStream,
+                    closeSmb = smb::close,
+                    applyShader = { preset, deband -> shaders.applyShader(preset, deband) },
+                ) as T
             }
         })[PlayerViewModel::class.java]
         hostToken = viewModel.bindHost()
@@ -95,7 +104,7 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        intent?.data?.let(::openMedia)
+        if (viewModel.state.value == PlaybackState.Empty) intent?.data?.let(::openMedia)
     }
 
     override fun onNewIntent(intent: Intent) {

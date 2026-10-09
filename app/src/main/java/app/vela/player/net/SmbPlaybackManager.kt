@@ -4,6 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import app.vela.player.subtitles.SubtitleNormalizer
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.Closeable
@@ -21,6 +25,7 @@ class SmbPlaybackManager(
     private val clientFactory: ((SmbConfig) -> SmbDataSource)? = null
 ) : Closeable {
 
+    private val preparationMutex = Mutex()
     private var currentServer: SmbStreamServer? = null
     private var currentClient: Closeable? = null
 
@@ -28,61 +33,76 @@ class SmbPlaybackManager(
         return customCacheDir ?: context?.cacheDir ?: File(System.getProperty("java.io.tmpdir"), "vela_cache")
     }
 
-    suspend fun prepareSmbStream(smbUri: Uri): SmbStreamResult = withContext(Dispatchers.IO) {
-        val host = smbUri.host ?: "NAS-IP"
-        val segments = smbUri.pathSegments
-        val share = segments.firstOrNull() ?: "Storage"
-        val relativePath = segments.drop(1).joinToString("/")
-
-        stop()
-
-        val config = SmbConfig(
-            host = host,
-            share = share,
-            username = "gord1128",
-            password = "",
-            domain = "",
-            port = 445
-        )
-
-        val dataSource: SmbDataSource = if (clientFactory != null) {
-            clientFactory.invoke(config)
-        } else {
-            val client = SmbClient(config)
-            currentClient = client
-            client
-        }
-        if (dataSource is Closeable && clientFactory != null) {
-            currentClient = dataSource
-        }
-
-        val server = SmbStreamServer(dataSource, port = serverPort)
-        server.start()
-        currentServer = server
-
-        val streamUrl = server.getStreamUrl(relativePath)
-        Log.i("SmbStreamServer", "Streaming started: $streamUrl (file-loaded)")
-
-        val normalizedSubFiles = mutableListOf<File>()
+    suspend fun prepareSmbStream(smbUri: Uri): SmbStreamResult = preparationMutex.withLock {
         try {
-            val matchingSubtitles = server.findMatchingSubtitles(relativePath)
-            val parentPath = if (relativePath.contains('/')) relativePath.substringBeforeLast('/') else ""
-            val cacheSubDir = File(getCacheDir(), "subtitles").apply { mkdirs() }
+            withContext(Dispatchers.IO) {
+                val host = smbUri.host ?: "NAS-IP"
+                val segments = smbUri.pathSegments
+                val share = segments.firstOrNull() ?: "Storage"
+                val relativePath = segments.drop(1).joinToString("/")
 
-            for (subName in matchingSubtitles) {
-                val fullSubPath = if (parentPath.isNotEmpty()) "$parentPath/$subName" else subName
-                val rawBytes = dataSource.readFile(fullSubPath)
-                val normalized = SubtitleNormalizer.normalize(rawBytes, subName)
-                val subFile = File(cacheSubDir, subName)
-                subFile.writeText(normalized.cleanText, Charsets.UTF_8)
-                normalizedSubFiles.add(subFile)
-                Log.i("SubtitleNormalizer", "sub-add: ${subFile.absolutePath}")
+                stop()
+
+                val config = SmbConfig(
+                    host = host,
+                    share = share,
+                    username = "gord1128",
+                    password = context?.getSharedPreferences("smb_auth", Context.MODE_PRIVATE)?.getString("password", "") ?: "",
+                    domain = "",
+                    port = 445
+                )
+
+                val dataSource: SmbDataSource = if (clientFactory != null) {
+                    clientFactory.invoke(config)
+                } else {
+                    val client = SmbClient(config)
+                    currentClient = client
+                    client
+                }
+                if (dataSource is Closeable && clientFactory != null) {
+                    currentClient = dataSource
+                }
+
+                try {
+                    dataSource.getFileSize(relativePath) // Authenticate before publishing a playable stream.
+                } catch (e: Exception) {
+                    stop()
+                    throw e
+                }
+                coroutineContext.ensureActive()
+                val server = SmbStreamServer(dataSource, port = serverPort)
+                server.start()
+                currentServer = server
+
+                val streamUrl = server.getStreamUrl(relativePath)
+                Log.i("SmbStreamServer", "Streaming started: $streamUrl (proxy-ready)")
+
+                val normalizedSubFiles = mutableListOf<File>()
+                try {
+                    val matchingSubtitles = server.findMatchingSubtitles(relativePath)
+                    val parentPath = if (relativePath.contains('/')) relativePath.substringBeforeLast('/') else ""
+                    val cacheSubDir = File(getCacheDir(), "subtitles").apply { mkdirs() }
+
+                    for (subName in matchingSubtitles) {
+                        val fullSubPath = if (parentPath.isNotEmpty()) "$parentPath/$subName" else subName
+                        val rawBytes = dataSource.readFile(fullSubPath)
+                        val normalized = SubtitleNormalizer.normalize(rawBytes, subName)
+                        val subFile = File(cacheSubDir, subName)
+                        subFile.writeText(normalized.cleanText, Charsets.UTF_8)
+                        normalizedSubFiles.add(subFile)
+                        Log.i("SubtitleNormalizer", "sub-add: ${subFile.absolutePath}")
+                    }
+                } catch (e: Exception) {
+                    Log.w("SmbStreamServer", "Failed to fetch matching subtitles: ${e.message}")
+                }
+
+                coroutineContext.ensureActive()
+                SmbStreamResult(Uri.parse(streamUrl), normalizedSubFiles)
             }
         } catch (e: Exception) {
-            Log.w("SmbStreamServer", "Failed to fetch matching subtitles: ${e.message}")
+            stop()
+            throw e
         }
-
-        SmbStreamResult(Uri.parse(streamUrl), normalizedSubFiles)
     }
 
     fun stop() {
