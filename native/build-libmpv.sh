@@ -6,7 +6,7 @@ readonly vendor_root="$project_root/native/vendor/mpv-android"
 readonly build_root="${VELA_NATIVE_BUILD_ROOT:-/private/tmp/vela-native-build}"
 readonly source_root="$build_root/mpv-android"
 readonly runtime_lib_root="$build_root/runtime-libs/arm64-v8a"
-readonly sdk_root="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
+readonly sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
 readonly ndk_version="29.0.14206865"
 readonly reference_revision="3018d47277d5b3ca02acdd96466f261c1d23ee08"
 
