@@ -43,7 +43,8 @@ fun HomeScreen(
     var controlsVisible by remember(mediaKey) { mutableStateOf(true) }
     var dragging by remember(mediaKey) { mutableStateOf(false) }
     var interaction by remember(mediaKey) { mutableIntStateOf(0) }
-    val accessible = LocalAccessibilityManager.current?.isTouchExplorationEnabled == true
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val accessible = (context.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled == true
     val focusRequester = remember { FocusRequester() }
     fun interact() { controlsVisible = true; interaction++ }
 
