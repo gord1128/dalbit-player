@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.vela.player.playback.PlaybackState
 import app.vela.player.playback.PlaybackTimeline
+import app.vela.player.ui.components.IinaOscCapsule
 import kotlinx.coroutines.delay
 
 @Composable
@@ -36,6 +37,8 @@ fun HomeScreen(
     onSeekTo: (Double) -> Unit = {},
     onReplay: () -> Unit = {},
     controlError: String? = null,
+    onSubtitleMarginChange: (Int) -> Unit = {},
+    onOpenInspector: () -> Unit = {},
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
@@ -57,6 +60,10 @@ fun HomeScreen(
             delay(3000)
             controlsVisible = false
         }
+    }
+
+    LaunchedEffect(controlsVisible) {
+        onSubtitleMarginChange(IinaOscCapsule.calculateSubtitleMargin(controlsVisible))
     }
 
     Box(modifier.fillMaxSize().pointerInput(mediaKey) {
@@ -87,17 +94,23 @@ fun HomeScreen(
                 interaction++
             }.semantics { contentDescription = if (controlsVisible) "재생 조작 숨기기" else "재생 조작 표시" })
             if (controlsVisible || ready?.isPlaying != true || accessible) {
-                PlaybackPanel(
-                    title = ready?.displayName ?: ended!!.displayName,
+                IinaOscCapsule(
                     playing = ready?.isPlaying == true,
-                    ended = ended != null,
                     timeline = timeline,
-                    onToggle = { interact(); if (ended != null) onReplay() else onTogglePlayback() },
-                    onOpen = { interact(); onOpenVideo() },
-                    onSeek = { interact(); onSeekTo(it) },
+                    onTogglePlay = { interact(); if (ended != null) onReplay() else onTogglePlayback() },
+                    onSeekTo = { interact(); onSeekTo(it) },
+                    onSeekRelative = { delta ->
+                        interact()
+                        val dur = timeline.durationSeconds ?: Double.MAX_VALUE
+                        val target = (timeline.positionSeconds + delta).coerceIn(0.0, dur)
+                        onSeekTo(target)
+                    },
                     onDragging = { dragging = it; interact() },
-                    error = controlError,
-                    modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp, 24.dp),
+                    onOpenInspector = { interact(); onOpenInspector() },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .safeDrawingPadding()
+                        .padding(horizontal = 24.dp, vertical = 24.dp)
                 )
             }
         } else {

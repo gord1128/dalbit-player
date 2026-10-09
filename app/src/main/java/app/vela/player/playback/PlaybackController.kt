@@ -22,6 +22,7 @@ interface PlaybackController {
     fun addSubtitle(uri: String): Boolean = false
     fun selectTrack(type: String, id: Long?): Boolean = false
     fun setOption(name: String, value: String): Boolean = false
+    fun setSubtitleMarginY(margin: Int): Boolean = setOption("sub-margin-y", margin.toString())
 }
 
 /** Surface operations are synchronous; implementations must not retain the host Activity. */
