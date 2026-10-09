@@ -15,6 +15,9 @@ extern "C" {
 #include <thread>
 
 namespace {
+#ifndef NDEBUG
+void log_render_passes();
+#endif
 std::mutex mpv_mutex;
 mpv_handle* mpv = nullptr;
 jobject attached_surface = nullptr;
@@ -288,6 +291,7 @@ Java_app_vela_player_playback_NativeMpv_nativeTimeline(JNIEnv* env, jobject) {
             __android_log_print(ANDROID_LOG_INFO, "VelaMpv",
                 "stats position=%.3f decoder-drops=%lld vo-drops=%lld", values[0],
                 static_cast<long long>(decoder_drops), static_cast<long long>(vo_drops));
+            log_render_passes();
         }
 #endif
     }
@@ -410,6 +414,23 @@ std::string json_string(const char* value) {
     }
     return result + '"';
 }
+#ifndef NDEBUG
+void log_render_passes() {
+    OwnedNode passes;
+    if (mpv_get_property(mpv, "vo-passes", MPV_FORMAT_NODE, &passes.value) < 0) return;
+    const auto* fresh = member(passes.value, "fresh");
+    if (!fresh || fresh->format != MPV_FORMAT_NODE_ARRAY || !fresh->u.list) return;
+    for (int i = 0; i < fresh->u.list->num; ++i) {
+        const auto& pass = fresh->u.list->values[i];
+        const auto* avg = member(pass, "avg");
+        const auto* peak = member(pass, "peak");
+        __android_log_print(ANDROID_LOG_INFO, "VelaMpv", "render-pass desc=%s avg-ns=%lld peak-ns=%lld",
+            string_member(pass, "desc"),
+            static_cast<long long>(avg && avg->format == MPV_FORMAT_INT64 ? avg->u.int64 : -1),
+            static_cast<long long>(peak && peak->format == MPV_FORMAT_INT64 ? peak->u.int64 : -1));
+    }
+}
+#endif
 bool has_track(const std::string& type, int64_t id) {
     OwnedNode tracks;
     if (mpv_get_property(mpv, "track-list", MPV_FORMAT_NODE, &tracks.value) < 0 ||
