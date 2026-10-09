@@ -62,6 +62,8 @@ fun HomeScreen(
         }
     }
 
+    var inspectorOpen by remember(mediaKey) { mutableStateOf(false) }
+
     LaunchedEffect(controlsVisible) {
         onSubtitleMarginChange(IinaOscCapsule.calculateSubtitleMargin(controlsVisible))
     }
@@ -85,6 +87,7 @@ fun HomeScreen(
             Key.DirectionRight -> {
                 if (timeline.canSeek) { interact(); onSeekTo(timeline.positionSeconds + 5); true } else false
             }
+            Key.I -> { interact(); inspectorOpen = !inspectorOpen; true }
             else -> false
         }
     }.focusRequester(focusRequester).focusable()) {
@@ -106,13 +109,21 @@ fun HomeScreen(
                         onSeekTo(target)
                     },
                     onDragging = { dragging = it; interact() },
-                    onOpenInspector = { interact(); onOpenInspector() },
+                    onOpenInspector = { interact(); inspectorOpen = !inspectorOpen },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .safeDrawingPadding()
                         .padding(horizontal = 24.dp, vertical = 24.dp)
                 )
             }
+
+            app.vela.player.ui.components.QuickInspectorDrawer(
+                isOpen = inspectorOpen,
+                onClose = { inspectorOpen = false; interact() },
+                displayName = ready?.displayName ?: ended?.displayName,
+                mediaUri = ready?.uri?.toString() ?: ended?.uri?.toString(),
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
         } else {
             Column(
                 modifier = Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(24.dp),
