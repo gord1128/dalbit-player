@@ -173,8 +173,10 @@ Java_app_vela_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject) {
         mpv = nullptr;
         return JNI_FALSE;
     }
-    mpv_set_option_string(mpv, "hwdec", "auto-safe");
+    mpv_set_option_string(mpv, "vo", "gpu-next");
+    mpv_set_option_string(mpv, "hwdec", "mediacodec-copy");
     mpv_set_option_string(mpv, "keep-open", "yes");
+    mpv_set_option_string(mpv, "audio-buffer", "0.2");
     if (!surface_size.empty() &&
         mpv_set_option_string(mpv, "android-surface-size", surface_size.c_str()) < 0) {
         destroy(env);
@@ -408,8 +410,9 @@ bool has_track(const std::string& type, int64_t id) {
     return false;
 }
 bool allowed_option(const std::string& name, const std::string& value) {
-    if (name == "mute" || name == "keepaspect") return value == "yes" || value == "no";
+    if (name == "mute" || name == "keepaspect" || name == "deband") return value == "yes" || value == "no";
     if (name == "loop-file") return value == "inf" || value == "no";
+    if (name == "glsl-shaders" || name == "video-aspect-override") return true;
     if (name == "sub-ass-override")
         return value == "yes" || value == "no" || value == "force" || value == "scale" || value == "strip";
     // Encoding aliases remain provisional until Korean SMI device verification.
@@ -418,11 +421,14 @@ bool allowed_option(const std::string& name, const std::string& value) {
             value == "cp949" || value == "CP949" || value == "euc-kr" || value == "EUC-KR";
     double minimum, maximum;
     if (name == "speed") { minimum = 0.25; maximum = 4; }
-    else if (name == "volume") { minimum = 0; maximum = 100; }
+    else if (name == "volume") { minimum = 0; maximum = 200; }
     else if (name == "panscan") { minimum = 0; maximum = 1; }
     else if (name == "sub-scale") { minimum = 0.25; maximum = 4; }
     else if (name == "sub-pos") { minimum = 0; maximum = 100; }
     else if (name == "sub-delay") { minimum = -600; maximum = 600; }
+    else if (name == "sub-margin-y") { minimum = 0; maximum = 300; }
+    else if (name == "audio-delay") { minimum = -10; maximum = 10; }
+    else if (name == "audio-buffer") { minimum = 0.05; maximum = 2.0; }
     else return false;
     // Decimal ASCII only, independent of the process locale; mpv parses the same syntax.
     if (value.empty() || value.size() > 32) return false;
