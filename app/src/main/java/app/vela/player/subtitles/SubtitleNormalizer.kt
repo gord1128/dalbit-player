@@ -1,0 +1,101 @@
+package app.vela.player.subtitles
+
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+
+data class NormalizedSubtitle(
+    val cleanText: String,
+    val targetEncoding: Charset,
+    val format: String
+)
+
+object SubtitleNormalizer {
+
+    val CP949: Charset by lazy {
+        try {
+            Charset.forName("MS949")
+        } catch (_: Exception) {
+            try {
+                Charset.forName("CP949")
+            } catch (_: Exception) {
+                Charset.forName("EUC-KR")
+            }
+        }
+    }
+
+    fun normalize(rawBytes: ByteArray, filename: String): NormalizedSubtitle {
+        val format = detectFormat(filename)
+        val (decodedText, encoding) = decodeBytes(rawBytes)
+
+        val cleanText = if (format == "sami") {
+            cleanSami(decodedText)
+        } else {
+            decodedText
+        }
+
+        return NormalizedSubtitle(
+            cleanText = cleanText,
+            targetEncoding = encoding,
+            format = format
+        )
+    }
+
+    fun detectFormat(filename: String): String {
+        val lower = filename.lowercase()
+        return when {
+            lower.endsWith(".smi") || lower.endsWith(".sami") -> "sami"
+            lower.endsWith(".srt") -> "srt"
+            lower.endsWith(".ass") -> "ass"
+            lower.endsWith(".ssa") -> "ssa"
+            lower.endsWith(".vtt") -> "vtt"
+            else -> "unknown"
+        }
+    }
+
+    private fun decodeBytes(bytes: ByteArray): Pair<String, Charset> {
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            return String(bytes, 3, bytes.size - 3, StandardCharsets.UTF_8) to StandardCharsets.UTF_8
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            return String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16LE) to StandardCharsets.UTF_16LE
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            return String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE) to StandardCharsets.UTF_16BE
+        }
+
+        try {
+            val decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            val charBuffer = decoder.decode(ByteBuffer.wrap(bytes))
+            return charBuffer.toString() to StandardCharsets.UTF_8
+        } catch (_: CharacterCodingException) {
+            // Fall through to CP949
+        }
+
+        return try {
+            val text = String(bytes, CP949)
+            text to CP949
+        } catch (_: Exception) {
+            String(bytes, StandardCharsets.UTF_8) to StandardCharsets.UTF_8
+        }
+    }
+
+    fun cleanSami(rawText: String): String {
+        var text = rawText
+        // Strip font tags (both open and close, case-insensitive)
+        text = text.replace(Regex("""(?i)</?font[^>]*>"""), "")
+
+        // Normalize entities
+        text = text.replace(Regex("""(?i)&nbsp;"""), " ")
+            .replace(Regex("""(?i)&quot;"""), "\"")
+            .replace(Regex("""(?i)&amp;"""), "&")
+            .replace(Regex("""(?i)&lt;"""), "<")
+            .replace(Regex("""(?i)&gt;"""), ">")
+
+        return text
+    }
+}
