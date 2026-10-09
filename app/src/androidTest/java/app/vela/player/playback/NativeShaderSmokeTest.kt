@@ -25,6 +25,10 @@ class NativeShaderSmokeTest {
 
     private fun verify(preset: ShaderPreset, requiredPasses: List<String>) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val arguments = InstrumentationRegistry.getArguments()
+        assertTrue("paused frame comparisons cannot validate playback drops",
+            arguments.getString("pauseAtSeconds") == null ||
+                (arguments.getString("requireZeroDrops") != "true" && arguments.getString("requireSteadyZeroDrops") != "true"))
         val context = instrumentation.targetContext
         val file = File(context.cacheDir, "shader-smoke.mp4")
         instrumentation.context.assets.open("seek-recreation-30s.mp4").use { input ->
@@ -32,6 +36,7 @@ class NativeShaderSmokeTest {
         }
         NativeMpv.destroy()
         try {
+            shell("logcat -c")
             val uri = InstrumentationRegistry.getArguments().getString("mediaUri") ?: Uri.fromFile(file).toString()
             val intent = Intent(context, app.vela.player.MainActivity::class.java)
                 .setData(Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -41,8 +46,15 @@ class NativeShaderSmokeTest {
                     SystemClock.sleep(50)
                 assertTrue("video loaded", NativeMpv.playbackStatus() == PlaybackStatus.Playing)
                 assertTrue(NativeMpv.setOption("loop-file", "inf"))
-                shell("logcat -c")
                 assertTrue(ShaderManager(context, NativeMpv).applyShader(preset))
+                InstrumentationRegistry.getArguments().getString("pauseAtSeconds")?.toDoubleOrNull()?.let { seconds ->
+                    assertTrue("pause for aligned frame comparison", NativeMpv.setPaused(true))
+                    assertTrue("seek to comparison frame", NativeMpv.seekTo(seconds))
+                    val seekDeadline = SystemClock.elapsedRealtime() + 15000
+                    while (kotlin.math.abs(NativeMpv.timeline().positionSeconds - seconds) > 0.1 &&
+                        SystemClock.elapsedRealtime() < seekDeadline) SystemClock.sleep(50)
+                    assertTrue("comparison frame must align", kotlin.math.abs(NativeMpv.timeline().positionSeconds - seconds) <= 0.1)
+                }
                 val started = SystemClock.elapsedRealtime()
                 val observeMillis = InstrumentationRegistry.getArguments().getString("observeSeconds")
                     ?.toLongOrNull()?.coerceIn(2, 120)?.times(1000) ?: 2000
@@ -67,6 +79,14 @@ class NativeShaderSmokeTest {
                     assertTrue("real drop counters must be available", counts.isNotEmpty())
                     assertTrue("cold playback must not drop frames (including before any VO reset):\n$log",
                         counts.all { it.groupValues[1].toLong() == 0L && it.groupValues[2].toLong() == 0L })
+                }
+                if (InstrumentationRegistry.getArguments().getString("requireSteadyZeroDrops") == "true") {
+                    val stable = Regex("stats position=([\\d.]+) decoder-drops=(\\d+) vo-drops=(\\d+)")
+                        .findAll(log).filter { it.groupValues[1].toDouble() >= 15.0 }.toList()
+                    assertTrue("at least three steady playback samples are required", stable.size >= 3)
+                    assertTrue("steady playback must not drop or reset its counters:\n$log",
+                        stable.all { it.groupValues[2].toLong() == 0L } &&
+                            stable.map { it.groupValues[3].toLong() }.distinct().size == 1)
                 }
                 android.util.Log.i("VelaShaderTest", "probe-end preset=$preset position=${NativeMpv.timeline().positionSeconds}")
             }
