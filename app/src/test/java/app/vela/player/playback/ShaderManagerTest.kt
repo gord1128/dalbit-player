@@ -30,6 +30,27 @@ class ShaderManagerTest {
     }
 
     @Test
+    fun testSgsrShaderCommandGeneration() {
+        val manager = ShaderManager(context)
+        val command = manager.buildGlslShadersProperty(ShaderPreset.SGSR)
+        assertTrue(command.contains("SGSR.glsl"))
+    }
+
+    @Test
+    fun testAnime4kPureShaderCommandGeneration() {
+        val manager = ShaderManager(context)
+        val command = manager.buildGlslShadersProperty(ShaderPreset.Anime4KPure)
+        assertTrue(command.contains("Anime4K_4K_Pure.glsl"))
+    }
+
+    @Test
+    fun testArtCnnShaderCommandGeneration() {
+        val manager = ShaderManager(context)
+        val command = manager.buildGlslShadersProperty(ShaderPreset.ArtCNN)
+        assertTrue(command.contains("ArtCNN_C4F16.glsl"))
+    }
+
+    @Test
     fun testNoneShaderCommandGeneration() {
         val manager = ShaderManager(context)
         val command = manager.buildGlslShadersProperty(ShaderPreset.None)

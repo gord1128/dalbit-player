@@ -43,11 +43,19 @@ class SmbPlaybackManager(
 
                 stop()
 
+                val securePassword = context?.let {
+                    app.vela.player.data.EncryptedCredentialRepository(it).getPassword("smb_default")?.let { chars ->
+                        val s = String(chars)
+                        chars.fill('0')
+                        s
+                    }
+                } ?: ""
+
                 val config = SmbConfig(
                     host = host,
                     share = share,
                     username = "gord1128",
-                    password = context?.getSharedPreferences("smb_auth", Context.MODE_PRIVATE)?.getString("password", "") ?: "",
+                    password = securePassword,
                     domain = "",
                     port = 445
                 )

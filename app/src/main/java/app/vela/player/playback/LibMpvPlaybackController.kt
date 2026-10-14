@@ -44,6 +44,8 @@ internal class LibMpvPlaybackController(
     override fun setOption(name: String, value: String): Boolean =
         initialized && native.setOption(name, value)
 
+    override fun saveWatchLater(): Boolean = initialized && native.saveWatchLater()
+
     override fun attachSurface(surface: Surface) {
         surfaceAttached = native.attachSurface(surface)
         surfaceStatus = if (surfaceAttached) SurfaceStatus.Waiting else SurfaceStatus.Failed

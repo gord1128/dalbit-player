@@ -107,6 +107,17 @@ class LibMpvPlaybackControllerTest {
     }
 
     @Test
+    fun `watch later save delegates to an initialized native player`() {
+        val native = FakeNativeMpv(initializeResult = true)
+        val controller = LibMpvPlaybackController(native)
+
+        assertFalse(controller.saveWatchLater())
+        assertTrue(controller.load(Uri.parse("content://media/42")).isSuccess)
+        assertTrue(controller.saveWatchLater())
+        assertTrue(native.saveWatchLaterCalled)
+    }
+
+    @Test
     fun `surface can reconnect after a loaded engine loses its window`() {
         val controller = LibMpvPlaybackController(FakeNativeMpv(initializeResult = true))
         val texture = android.graphics.SurfaceTexture(0)
@@ -143,6 +154,7 @@ class LibMpvPlaybackControllerTest {
         var resizeResult: Boolean = true,
     ) : NativeMpvBridge {
         var loadCalled = false
+        var saveWatchLaterCalled = false
         private var engineReady = false
 
         override fun initialize(): Boolean {
@@ -156,6 +168,11 @@ class LibMpvPlaybackControllerTest {
         }
 
         override fun setPaused(paused: Boolean): Boolean = true
+
+        override fun saveWatchLater(): Boolean {
+            saveWatchLaterCalled = true
+            return true
+        }
 
         override fun attachSurface(surface: android.view.Surface): Boolean = attachResult
 

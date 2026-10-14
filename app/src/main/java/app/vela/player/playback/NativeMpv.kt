@@ -2,6 +2,7 @@ package app.vela.player.playback
 
 import android.content.Context
 import android.view.Surface
+import java.io.File
 import org.json.JSONArray
 
 internal interface NativeMpvBridge {
@@ -20,6 +21,7 @@ internal interface NativeMpvBridge {
     fun addSubtitle(uri: String): Boolean = false
     fun selectTrack(type: String, id: Long?): Boolean = false
     fun setOption(name: String, value: String): Boolean = false
+    fun saveWatchLater(): Boolean = false
 }
 
 internal object NativeMpv : NativeMpvBridge {
@@ -28,8 +30,13 @@ internal object NativeMpv : NativeMpvBridge {
             .forEach(System::loadLibrary)
     }.exceptionOrNull()
 
-    fun configure(context: Context): Boolean =
-        loadFailure == null && nativeConfigure(context.applicationContext)
+    fun configure(context: Context): Boolean {
+        if (loadFailure != null) return false
+        val appContext = context.applicationContext
+        val watchLaterDirectory = File(appContext.filesDir, "watch-later")
+        if (!watchLaterDirectory.isDirectory && !watchLaterDirectory.mkdirs()) return false
+        return nativeConfigure(appContext, watchLaterDirectory.absolutePath)
+    }
 
     override fun initialize(): Boolean = loadFailure == null && nativeInitialize()
 
@@ -84,6 +91,8 @@ internal object NativeMpv : NativeMpvBridge {
     override fun setOption(name: String, value: String): Boolean =
         loadFailure == null && '\u0000' !in name && '\u0000' !in value && nativeSetOption(name, value)
 
+    override fun saveWatchLater(): Boolean = loadFailure == null && nativeSaveWatchLater()
+
     override fun attachSurface(surface: Surface): Boolean = loadFailure == null && nativeAttachSurface(surface)
 
     override fun resizeSurface(width: Int, height: Int): Boolean =
@@ -102,7 +111,8 @@ internal object NativeMpv : NativeMpvBridge {
     private external fun nativeSelectTrack(type: String, id: Long): Boolean
     private external fun nativeSetOption(name: String, value: String): Boolean
     private external fun nativeInitialize(): Boolean
-    private external fun nativeConfigure(context: Context): Boolean
+    private external fun nativeConfigure(context: Context, watchLaterDirectory: String): Boolean
+    private external fun nativeSaveWatchLater(): Boolean
     private external fun nativeLoad(uri: String): Boolean
     private external fun nativeSetPaused(paused: Boolean): Boolean
     private external fun nativeAttachSurface(surface: Surface): Boolean

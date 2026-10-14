@@ -141,6 +141,52 @@ class PlayerViewModelTest {
     }
 
     @Test
+    fun `becoming noisy pauses active playback and cancels automatic resume`() {
+        val controller = FakePlaybackController()
+        val focus = FakePlaybackAudioFocus()
+        val viewModel = PlayerViewModel(controller, audioFocus = focus)
+        viewModel.openMedia(Uri.parse("content://media/42"), "sample.mp4")
+        controller.status = PlaybackStatus.Playing
+
+        viewModel.pauseForBecomingNoisy()
+
+        assertEquals(listOf(true), controller.pausedValues)
+        assertEquals(1, focus.userPauseCount)
+        controller.status = PlaybackStatus.Paused
+        viewModel.pauseForBecomingNoisy()
+        assertEquals(listOf(true), controller.pausedValues)
+    }
+
+    @Test
+    fun `audio focus is requested before a media load`() {
+        val events = mutableListOf<String>()
+        val controller = FakePlaybackController(events = events)
+        val focus = FakePlaybackAudioFocus(events = events)
+        val viewModel = PlayerViewModel(controller, audioFocus = focus)
+
+        viewModel.openMedia(Uri.parse("content://media/42"), "sample.mp4")
+
+        assertEquals(listOf("focus", "load"), events)
+        assertEquals(1, focus.requestCount)
+    }
+
+    @Test
+    fun `media is not loaded when audio focus is denied`() {
+        val controller = FakePlaybackController()
+        val focus = FakePlaybackAudioFocus(granted = false)
+        val viewModel = PlayerViewModel(controller, audioFocus = focus)
+        val uri = Uri.parse("content://media/42")
+
+        viewModel.openMedia(uri, "sample.mp4")
+
+        assertEquals(emptyList<Uri>(), controller.loadedUris)
+        assertEquals(
+            PlaybackState.Failed(uri, "sample.mp4", "오디오 포커스를 얻지 못했습니다"),
+            viewModel.state.value,
+        )
+    }
+
+    @Test
     fun `toggling ready media resumes it through the controller`() {
         val controller = FakePlaybackController()
         val viewModel = PlayerViewModel(controller)
@@ -158,8 +204,24 @@ class PlayerViewModelTest {
         assertEquals(PlaybackState.Ready(uri, "sample.mp4", isPlaying = true), viewModel.state.value)
     }
 
+    private class FakePlaybackAudioFocus(
+        private val events: MutableList<String>? = null,
+        var granted: Boolean = true,
+    ) : PlaybackAudioFocus {
+        var requestCount = 0
+        var userPauseCount = 0
+        override fun requestFocus(): Boolean {
+            requestCount += 1
+            events?.add("focus")
+            return granted
+        }
+        override fun abandonFocus() = Unit
+        override fun onUserPaused() { userPauseCount += 1 }
+    }
+
     private class FakePlaybackController(
         private val loadResult: Result<Unit> = Result.success(Unit),
+        private val events: MutableList<String>? = null,
     ) : PlaybackController {
         val subtitles = mutableListOf<String>()
         override fun addSubtitle(uri: String): Boolean { subtitles.add(uri); return true }
@@ -171,6 +233,7 @@ class PlayerViewModelTest {
 
         override fun load(uri: Uri): Result<Unit> {
             loadedUris += uri
+            events?.add("load")
             return loadResult
         }
 

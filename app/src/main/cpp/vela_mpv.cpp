@@ -13,6 +13,7 @@ extern "C" {
 #include <mutex>
 #include <string>
 #include <thread>
+#include <time.h>
 
 namespace {
 #ifndef NDEBUG
@@ -26,12 +27,31 @@ std::atomic<bool> event_loop_running = false;
 std::thread event_thread;
 bool resume_after_surface_attach = false;
 std::string surface_size;
+std::string watch_later_directory;
 // Codes are shared with PlaybackStatus.kt, independently of enum ordinals.
 enum PlaybackStatus { EMPTY = 0, LOADING = 1, PLAYING = 2, PAUSED = 3, ENDED = 4, FAILED = 5 };
 std::mutex state_mutex;
 int playback_phase = EMPTY;
 int64_t expected_entry_id = -1;
 int64_t active_entry_id = -1;
+
+#ifndef NDEBUG
+uint64_t boot_time_ns() {
+    timespec now{};
+    if (clock_gettime(CLOCK_BOOTTIME, &now) != 0) return 0;
+    return static_cast<uint64_t>(now.tv_sec) * 1000000000ULL +
+        static_cast<uint64_t>(now.tv_nsec);
+}
+#endif
+
+void log_startup_probe(const char* event) {
+#ifndef NDEBUG
+    __android_log_print(ANDROID_LOG_INFO, "VelaMpv", "probe boot-ns=%llu event=%s",
+        static_cast<unsigned long long>(boot_time_ns()), event);
+#else
+    (void)event;
+#endif
+}
 
 void record_event(const mpv_event* event) {
     std::lock_guard<std::mutex> lock(state_mutex);
@@ -63,16 +83,32 @@ bool initialized() {
 
 void log_event(const mpv_event* event) {
     switch (event->event_id) {
+        case MPV_EVENT_START_FILE:
+            log_startup_probe("event=start-file");
+            break;
         case MPV_EVENT_FILE_LOADED:
+            log_startup_probe("event=file-loaded");
             __android_log_print(ANDROID_LOG_INFO, "VelaMpv", "event=file-loaded");
+            break;
+        case MPV_EVENT_PLAYBACK_RESTART:
+            log_startup_probe("event=playback-restart");
+            break;
+        case MPV_EVENT_VIDEO_RECONFIG:
+            log_startup_probe("event=video-reconfig");
+            break;
+        case MPV_EVENT_AUDIO_RECONFIG:
+            log_startup_probe("event=audio-reconfig");
             break;
         case MPV_EVENT_END_FILE: {
             const auto* end = static_cast<mpv_event_end_file*>(event->data);
+            log_startup_probe("event=end-file");
             __android_log_print(ANDROID_LOG_INFO, "VelaMpv", "event=end-file reason=%d error=%d", end->reason, end->error);
             break;
         }
         case MPV_EVENT_LOG_MESSAGE: {
             const auto* message = static_cast<mpv_event_log_message*>(event->data);
+            if (message->text && std::strstr(message->text, "underrun"))
+                log_startup_probe("event=audio-underrun");
             __android_log_print(ANDROID_LOG_INFO, "VelaMpv", "%s: %s", message->prefix, message->text);
             break;
         }
@@ -122,6 +158,7 @@ void destroy(JNIEnv* env) {
 
 bool detach_surface(JNIEnv* env) {
     if (attached_surface == nullptr) return true;
+    log_startup_probe("surface-detach-begin");
     if (initialized()) {
         int paused = 1;
         mpv_get_property(mpv, "pause", MPV_FORMAT_FLAG, &paused);
@@ -141,16 +178,23 @@ bool detach_surface(JNIEnv* env) {
     env->DeleteGlobalRef(attached_surface);
     attached_surface = nullptr;
     surface_size.clear();
+    log_startup_probe("surface-detach-done");
     return true;
 }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_app_vela_player_playback_NativeMpv_nativeConfigure(JNIEnv* env, jobject, jobject context) {
+Java_app_vela_player_playback_NativeMpv_nativeConfigure(
+    JNIEnv* env, jobject, jobject context, jstring watch_later_path) {
     std::lock_guard<std::mutex> lock(mpv_mutex);
-    if (context == nullptr) return JNI_FALSE;
+    if (context == nullptr || watch_later_path == nullptr) return JNI_FALSE;
     if (application_context != nullptr)
         return env->IsSameObject(application_context, context);
+    const char* path = env->GetStringUTFChars(watch_later_path, nullptr);
+    if (path == nullptr) return JNI_FALSE;
+    std::string path_value(path);
+    env->ReleaseStringUTFChars(watch_later_path, path);
+    if (path_value.empty()) return JNI_FALSE;
     JavaVM* vm = nullptr;
     if (env->GetJavaVM(&vm) != JNI_OK || vm == nullptr) return JNI_FALSE;
     if (av_jni_set_java_vm(vm, nullptr) < 0) return JNI_FALSE;
@@ -161,6 +205,7 @@ Java_app_vela_player_playback_NativeMpv_nativeConfigure(JNIEnv* env, jobject, jo
         application_context = nullptr;
         return JNI_FALSE;
     }
+    watch_later_directory = path_value;
     return JNI_TRUE;
 }
 
@@ -169,6 +214,7 @@ Java_app_vela_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject) {
     std::lock_guard<std::mutex> lock(mpv_mutex);
     if (initialized()) return JNI_TRUE;
 
+    log_startup_probe("mpv-create-begin");
     mpv = mpv_create();
     if (mpv == nullptr) return JNI_FALSE;
     if (attached_surface == nullptr) {
@@ -179,6 +225,14 @@ Java_app_vela_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject) {
     mpv_set_option_string(mpv, "vo", "gpu-next");
     mpv_set_option_string(mpv, "hwdec", "mediacodec-copy");
     mpv_set_option_string(mpv, "keep-open", "yes");
+    if (watch_later_directory.empty() ||
+        mpv_set_option_string(mpv, "save-position-on-quit", "yes") < 0 ||
+        mpv_set_option_string(mpv, "resume-playback", "yes") < 0 ||
+        mpv_set_option_string(mpv, "watch-later-directory", watch_later_directory.c_str()) < 0 ||
+        mpv_set_option_string(mpv, "watch-later-options", "start,sid,aid,volume,audio-delay,sub-delay") < 0) {
+        destroy(env);
+        return JNI_FALSE;
+    }
     mpv_set_option_string(mpv, "audio-buffer", "0.2");
     if (!surface_size.empty() &&
         mpv_set_option_string(mpv, "android-surface-size", surface_size.c_str()) < 0) {
@@ -193,11 +247,16 @@ Java_app_vela_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject) {
             return JNI_FALSE;
         }
     }
+    log_startup_probe("mpv-initialize-begin");
     if (mpv_initialize(mpv) < 0) {
         destroy(env);
         return JNI_FALSE;
     }
+    mpv_request_event(mpv, MPV_EVENT_PLAYBACK_RESTART, 1);
+    mpv_request_event(mpv, MPV_EVENT_VIDEO_RECONFIG, 1);
+    mpv_request_event(mpv, MPV_EVENT_AUDIO_RECONFIG, 1);
     start_event_loop(mpv);
+    log_startup_probe("mpv-initialize-ready");
     return JNI_TRUE;
 }
 
@@ -212,6 +271,7 @@ Java_app_vela_player_playback_NativeMpv_nativeLoad(JNIEnv* env, jobject, jstring
     // never takes mpv_mutex or calls the core while holding state_mutex.
     // Queued events cannot publish readiness before we know this request's ID.
     std::lock_guard<std::mutex> state_lock(state_mutex);
+    log_startup_probe("loadfile-submit");
     mpv_node response{};
     const int result = mpv_command_ret(mpv, command, &response);
     expected_entry_id = -1;
@@ -226,6 +286,7 @@ Java_app_vela_player_playback_NativeMpv_nativeLoad(JNIEnv* env, jobject, jstring
     }
     mpv_free_node_contents(&response);
     playback_phase = result >= 0 && expected_entry_id >= 0 ? LOADING : FAILED;
+    if (playback_phase == LOADING) log_startup_probe("loadfile-accepted");
     env->ReleaseStringUTFChars(uri, value);
     return playback_phase == LOADING ? JNI_TRUE : JNI_FALSE;
 }
@@ -245,6 +306,14 @@ Java_app_vela_player_playback_NativeMpv_nativePlaybackStatus(JNIEnv*, jobject) {
     int paused = 1;
     if (mpv_get_property(mpv, "pause", MPV_FORMAT_FLAG, &paused) < 0) return FAILED;
     return paused ? PAUSED : PLAYING;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_vela_player_playback_NativeMpv_nativeSaveWatchLater(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(mpv_mutex);
+    if (!initialized()) return JNI_FALSE;
+    const char* command[] = {"write-watch-later-config", nullptr};
+    return mpv_command(mpv, command) >= 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -280,18 +349,23 @@ Java_app_vela_player_playback_NativeMpv_nativeTimeline(JNIEnv* env, jobject) {
         if (mpv_get_property(mpv, "seekable", MPV_FORMAT_FLAG, &seekable) >= 0)
             values[2] = seekable ? 1.0 : 0.0;
 #ifndef NDEBUG
-        // Sample counters every ~10s of UI polling for on-device verification.
+        // Sample drop counters every five timeline polls in the first 3s of media time.
+        // Keep full render-pass dumps on the slower cadence to limit debug logging.
         // An unavailable counter stays -1 and must not be reported as zero.
         static unsigned stats_poll_count = 0;
-        if (++stats_poll_count % 40 == 0) {
+        const unsigned sample = ++stats_poll_count;
+        const bool startup_sample = values[0] < 3.0 && sample % 5 == 0;
+        const bool regular_sample = values[0] >= 3.0 && sample % 40 == 0;
+        if (startup_sample || regular_sample) {
             int64_t decoder_drops = -1;
             int64_t vo_drops = -1;
             mpv_get_property(mpv, "decoder-frame-drop-count", MPV_FORMAT_INT64, &decoder_drops);
             mpv_get_property(mpv, "frame-drop-count", MPV_FORMAT_INT64, &vo_drops);
             __android_log_print(ANDROID_LOG_INFO, "VelaMpv",
-                "stats position=%.3f decoder-drops=%lld vo-drops=%lld", values[0],
-                static_cast<long long>(decoder_drops), static_cast<long long>(vo_drops));
-            log_render_passes();
+                "stats position=%.3f decoder-drops=%lld vo-drops=%lld boot-ns=%llu", values[0],
+                static_cast<long long>(decoder_drops), static_cast<long long>(vo_drops),
+                static_cast<unsigned long long>(boot_time_ns()));
+            if (regular_sample) log_render_passes();
         }
 #endif
     }
@@ -356,6 +430,7 @@ Java_app_vela_player_playback_NativeMpv_nativeAttachSurface(JNIEnv* env, jobject
         }
         resume_after_surface_attach = false;
     }
+    log_startup_probe("surface-attached");
     return JNI_TRUE;
 }
 
@@ -370,9 +445,11 @@ Java_app_vela_player_playback_NativeMpv_nativeResizeSurface(JNIEnv*, jobject, ji
     std::lock_guard<std::mutex> lock(mpv_mutex);
     if (attached_surface == nullptr || width <= 0 || height <= 0) return JNI_FALSE;
     const auto size = std::to_string(width) + "x" + std::to_string(height);
+    const bool changed = surface_size != size;
     if (initialized() && mpv_set_property_string(mpv, "android-surface-size", size.c_str()) < 0)
         return JNI_FALSE;
     surface_size = size;
+    if (changed) log_startup_probe("surface-sized");
     return JNI_TRUE;
 }
 

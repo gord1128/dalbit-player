@@ -42,10 +42,16 @@ fun VideoTabContent(
         item {
             Text("실시간 GLSL 업스케일러", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ShaderChip("끄기", currentShader == ShaderPreset.None) { onSelectShader(ShaderPreset.None) }
-                ShaderChip("AMD FSR 1.0", currentShader == ShaderPreset.FSR) { onSelectShader(ShaderPreset.FSR) }
-                ShaderChip("Anime4K", currentShader == ShaderPreset.Anime4K) { onSelectShader(ShaderPreset.Anime4K) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShaderChip("끄기", currentShader == ShaderPreset.None) { onSelectShader(ShaderPreset.None) }
+                    ShaderChip("AMD FSR", currentShader == ShaderPreset.FSR) { onSelectShader(ShaderPreset.FSR) }
+                    ShaderChip("Qualcomm SGSR", currentShader == ShaderPreset.SGSR) { onSelectShader(ShaderPreset.SGSR) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShaderChip("Anime4K 4K Pure", currentShader == ShaderPreset.Anime4KPure) { onSelectShader(ShaderPreset.Anime4KPure) }
+                    ShaderChip("ArtCNN C4F16", currentShader == ShaderPreset.ArtCNN) { onSelectShader(ShaderPreset.ArtCNN) }
+                }
             }
         }
 

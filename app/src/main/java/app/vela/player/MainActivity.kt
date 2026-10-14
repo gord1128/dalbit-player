@@ -1,6 +1,7 @@
 package app.vela.player
 
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
@@ -11,6 +12,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -22,6 +24,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.vela.player.net.SmbPlaybackManager
 import app.vela.player.playback.ShaderManager
 import app.vela.player.playback.LibMpvPlaybackController
+import app.vela.player.playback.AudioFocusManager
+import app.vela.player.playback.BecomingNoisyReceiver
 import app.vela.player.playback.NativeMpv
 import app.vela.player.playback.PlaybackState
 import app.vela.player.playback.PlayerViewModel
@@ -31,6 +35,10 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private lateinit var viewModel: PlayerViewModel
     private var hostToken = 0L
+    private var becomingNoisyReceiverRegistered = false
+    private val becomingNoisyReceiver by lazy {
+        BecomingNoisyReceiver(viewModel::pauseForBecomingNoisy)
+    }
     private val stateHandler = Handler(Looper.getMainLooper())
     private val refreshPlaybackState = object : Runnable {
         override fun run() {
@@ -42,11 +50,22 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         viewModel.startHost(hostToken)
         super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            becomingNoisyReceiver,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        becomingNoisyReceiverRegistered = true
         stateHandler.post(refreshPlaybackState)
     }
 
     override fun onStop() {
         stateHandler.removeCallbacks(refreshPlaybackState)
+        if (becomingNoisyReceiverRegistered) {
+            unregisterReceiver(becomingNoisyReceiver)
+            becomingNoisyReceiverRegistered = false
+        }
         viewModel.stopHost(hostToken, isChangingConfigurations)
         super.onStop()
     }
@@ -58,13 +77,17 @@ class MainActivity : ComponentActivity() {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 require(modelClass == PlayerViewModel::class.java)
                 @Suppress("UNCHECKED_CAST")
-                val smb = SmbPlaybackManager(applicationContext)
-                val shaders = ShaderManager(applicationContext, NativeMpv)
+                val appContext = applicationContext
+                val controller = LibMpvPlaybackController()
+                val audioFocus = AudioFocusManager(appContext, controller)
+                val smb = SmbPlaybackManager(appContext)
+                val shaders = ShaderManager(appContext, NativeMpv)
                 return PlayerViewModel(
-                    LibMpvPlaybackController(),
+                    controller,
                     prepareSmb = smb::prepareSmbStream,
                     closeSmb = smb::close,
                     applyShader = { preset, deband -> shaders.applyShader(preset, deband) },
+                    audioFocus = audioFocus,
                 ) as T
             }
         })[PlayerViewModel::class.java]

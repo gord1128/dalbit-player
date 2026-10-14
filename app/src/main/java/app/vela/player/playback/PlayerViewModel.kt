@@ -17,6 +17,7 @@ class PlayerViewModel(
     private val prepareSmb: (suspend (Uri) -> SmbStreamResult)? = null,
     private val closeSmb: () -> Unit = {},
     private val applyShader: (ShaderPreset, Boolean) -> Boolean = { _, _ -> false },
+    private val audioFocus: PlaybackAudioFocus = NoOpPlaybackAudioFocus,
 ) : ViewModel() {
     // Only generation/visibility markers survive recreation; no Activity or Surface is retained.
     private var hostGeneration = 0L
@@ -42,7 +43,15 @@ class PlayerViewModel(
         // native setPaused updates the saved resume intent while detached.
         if (!changingConfigurations) {
             pausePendingLoad = true
+            audioFocus.onUserPaused()
+            val statusBeforePause = controller.playbackStatus()
             controller.setPaused(true)
+            if (acceptedMedia != null &&
+                (statusBeforePause == PlaybackStatus.Playing || statusBeforePause == PlaybackStatus.Paused)
+            ) {
+                controller.saveWatchLater()
+            }
+            audioFocus.abandonFocus()
         }
         surfaceController?.detachSurface()
     }
@@ -76,6 +85,7 @@ class PlayerViewModel(
         ++hostGeneration
         preparationJob?.cancel()
         closeSmb()
+        audioFocus.abandonFocus()
         surfaceController?.destroy()
         super.onCleared()
     }
@@ -160,6 +170,11 @@ class PlayerViewModel(
             }
             SurfaceStatus.Ready -> Unit
         }
+        if (!audioFocus.requestFocus()) {
+            pendingMedia = null
+            mutableState.value = PlaybackState.Failed(uri, displayName, "오디오 포커스를 얻지 못했습니다")
+            return
+        }
         pendingMedia = null
         controller.load(preparedUri ?: uri).fold(
             onSuccess = {
@@ -169,6 +184,7 @@ class PlayerViewModel(
                 }
             },
             onFailure = {
+                audioFocus.abandonFocus()
                 mutableState.value = PlaybackState.Failed(uri, displayName, "이 영상을 열 수 없습니다")
             },
         )
@@ -184,26 +200,47 @@ class PlayerViewModel(
             PlaybackStatus.Loading -> PlaybackState.Loading
             PlaybackStatus.Playing -> PlaybackState.Ready(uri, displayName, true)
             PlaybackStatus.Paused -> PlaybackState.Ready(uri, displayName, false)
-            PlaybackStatus.Ended -> PlaybackState.Ended(uri, displayName)
+            PlaybackStatus.Ended -> {
+                audioFocus.abandonFocus()
+                PlaybackState.Ended(uri, displayName)
+            }
             PlaybackStatus.Empty, PlaybackStatus.Failed -> {
                 acceptedMedia = null
+                audioFocus.abandonFocus()
                 PlaybackState.Failed(uri, displayName, "이 영상을 열 수 없습니다")
             }
         }
         if (mutableState.value is PlaybackState.Ready && pendingSubtitles.isNotEmpty()) {
+            val initialSubTrack = controller.tracks().firstOrNull { it.type == "sub" && it.selected }?.id
             pendingSubtitles.forEach { subtitle ->
                 if (!controller.addSubtitle(subtitle)) mutableControlError.value = "외부 자막을 불러올 수 없습니다"
             }
             pendingSubtitles = emptyList()
+            if (initialSubTrack != null) {
+                controller.selectTrack("sub", initialSubTrack)
+            }
         }
         mutableTimeline.value = if (mutableState.value is PlaybackState.Ready || mutableState.value is PlaybackState.Ended)
             controller.timeline() else PlaybackTimeline()
     }
 
+    fun pauseForBecomingNoisy() {
+        audioFocus.onUserPaused()
+        if (controller.playbackStatus() != PlaybackStatus.Playing) return
+        controller.setPaused(true)
+    }
+
     fun togglePlayback() {
         val ready = mutableState.value as? PlaybackState.Ready ?: return
         mutableControlError.value = null
-        controller.setPaused(ready.isPlaying)
+        if (ready.isPlaying) {
+            audioFocus.onUserPaused()
+            controller.setPaused(true)
+        } else if (audioFocus.requestFocus()) {
+            controller.setPaused(false)
+        } else {
+            mutableControlError.value = "오디오 포커스를 얻지 못했습니다"
+        }
     }
 
     fun seekTo(seconds: Double) {
@@ -217,6 +254,10 @@ class PlayerViewModel(
 
     fun replay() {
         val ended = mutableState.value as? PlaybackState.Ended ?: return
+        if (!audioFocus.requestFocus()) {
+            mutableControlError.value = "오디오 포커스를 얻지 못했습니다"
+            return
+        }
         if (controller.seekTo(0.0)) {
             mutableControlError.value = null
             controller.setPaused(false)
