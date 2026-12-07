@@ -36,7 +36,7 @@ internal class LibMpvPlaybackController(
 
     override fun tracks(): List<MediaTrack> = if (initialized) native.tracks() else emptyList()
 
-    override fun addSubtitle(uri: String): Boolean = initialized && native.addSubtitle(uri)
+    override fun addSubtitle(uri: String, select: Boolean): Boolean = initialized && native.addSubtitle(uri, select)
 
     override fun selectTrack(type: String, id: Long?): Boolean =
         initialized && native.selectTrack(type, id)

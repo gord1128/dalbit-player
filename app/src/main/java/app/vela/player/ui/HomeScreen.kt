@@ -53,6 +53,11 @@ fun HomeScreen(
     onSelectShader: (app.vela.player.playback.ShaderPreset) -> Unit = {},
     debandEnabled: Boolean = false,
     onToggleDeband: (Boolean) -> Unit = {},
+    subTracks: List<app.vela.player.playback.MediaTrack> = emptyList(),
+    onSelectSubTrack: (Long?) -> Unit = {},
+    onOpenSubtitle: () -> Unit = {},
+    subtitleFolderAccess: Boolean = true,
+    onAllowSubtitleFolder: () -> Unit = {},
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
@@ -208,6 +213,12 @@ fun HomeScreen(
                 debandEnabled = debandEnabled,
                 onToggleDeband = onToggleDeband,
                 onClose = { inspectorOpen = false; interact() },
+                subTracks = subTracks,
+                selectedSubTrackId = subTracks.firstOrNull { it.selected }?.id,
+                onSelectSubTrack = onSelectSubTrack,
+                onOpenSubtitle = onOpenSubtitle,
+                subtitleFolderAccess = subtitleFolderAccess,
+                onAllowSubtitleFolder = onAllowSubtitleFolder,
                 displayName = ready?.displayName ?: ended?.displayName,
                 mediaUri = ready?.uri?.toString() ?: ended?.uri?.toString(),
                 modifier = Modifier.align(Alignment.CenterEnd)

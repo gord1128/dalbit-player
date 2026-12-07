@@ -133,6 +133,9 @@ fun SubtitlesTabContent(
     subTracks: List<MediaTrack>,
     selectedSubId: Long?,
     onSelectSub: (Long?) -> Unit,
+    onOpenSubtitle: () -> Unit,
+    subtitleFolderAccess: Boolean,
+    onAllowSubtitleFolder: () -> Unit,
     subDelaySeconds: Double,
     onSubDelayChange: (Double) -> Unit,
     currentCodepage: String,
@@ -148,8 +151,22 @@ fun SubtitlesTabContent(
             Spacer(Modifier.height(8.dp))
             TrackRow("끄기", selectedSubId == null) { onSelectSub(null) }
             subTracks.forEach { track ->
-                val isSelected = track.id == selectedSubId || (selectedSubId != null && track.id == selectedSubId)
-                TrackRow(track.displayTitle(), isSelected) { onSelectSub(track.id) }
+                TrackRow(track.displayTitle(), track.id == selectedSubId) { onSelectSub(track.id) }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onOpenSubtitle) { Text("자막 파일 열기") }
+                Button(onClick = onAllowSubtitleFolder) { Text("자막 폴더 허용") }
+            }
+            if (!subtitleFolderAccess) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "같은 이름의 자막을 자동으로 붙이려면 영상이 있는 폴더(또는 상위 폴더)를 허용하세요.",
+                    color = Color.LightGray,
+                    fontSize = 12.sp,
+                )
             }
         }
 

@@ -14,6 +14,8 @@ import app.vela.player.playback.PlayerViewModel
 fun VelaApp(
     viewModel: PlayerViewModel,
     onOpenVideo: () -> Unit,
+    onOpenSubtitle: () -> Unit,
+    onAllowSubtitleFolder: () -> Unit,
     onSurfaceCreated: (Surface) -> Unit,
     onSurfaceDestroyed: () -> Unit,
     onSurfaceResized: (Int, Int) -> Unit,
@@ -27,6 +29,8 @@ fun VelaApp(
     val state by viewModel.state.collectAsState()
     val timeline by viewModel.timeline.collectAsState()
     val controlError by viewModel.controlError.collectAsState()
+    val tracks by viewModel.tracks.collectAsState()
+    val subtitleFolderAccess by viewModel.subtitleFolderAccess.collectAsState()
 
     MaterialTheme {
         Box(Modifier.fillMaxSize()) {
@@ -53,6 +57,11 @@ fun VelaApp(
                 onBrightnessChange = onBrightnessChange,
                 onVolumeChange = onVolumeChange,
                 onVolumeRelative = onVolumeRelative,
+                subTracks = tracks.filter { it.type == "sub" },
+                onSelectSubTrack = viewModel::selectSubtitleTrack,
+                onOpenSubtitle = onOpenSubtitle,
+                subtitleFolderAccess = subtitleFolderAccess,
+                onAllowSubtitleFolder = onAllowSubtitleFolder,
             )
         }
     }

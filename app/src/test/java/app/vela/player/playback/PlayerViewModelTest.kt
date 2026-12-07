@@ -204,6 +204,54 @@ class PlayerViewModelTest {
         assertEquals(PlaybackState.Ready(uri, "sample.mp4", isPlaying = true), viewModel.state.value)
     }
 
+    @Test
+    fun `local sidecar subtitles are shown by default instead of the embedded track`() {
+        val controller = FakePlaybackController()
+        controller.trackList = listOf(MediaTrack(1, "sub", "English", "eng", selected = true, external = false))
+        val best = java.io.File("/cache/subtitles/local/movie.ko.srt")
+        val other = java.io.File("/cache/subtitles/local/movie.en.srt")
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, _ ->
+            app.vela.player.subtitles.SidecarResult(listOf(best, other), folderAccessible = true)
+        })
+        val uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3AMovies%2Fmovie.mkv")
+        viewModel.openMedia(uri, "movie.mkv")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(listOf(best.absolutePath to true, other.absolutePath to false), controller.subtitleAdds)
+        assertEquals(emptyList<Pair<String, Long?>>(), controller.selections)
+    }
+
+    @Test
+    fun `sidecars found for a replaced video are not attached to the next one`() {
+        val controller = FakePlaybackController()
+        val late = kotlinx.coroutines.CompletableDeferred<app.vela.player.subtitles.SidecarResult>()
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { uri, _, _ ->
+            if (uri.lastPathSegment == "1") late.await()
+            else app.vela.player.subtitles.SidecarResult(emptyList(), folderAccessible = true)
+        })
+        viewModel.openMedia(Uri.parse("content://media/external/video/media/1"), "first.mkv")
+        viewModel.openMedia(Uri.parse("content://media/external/video/media/2"), "second.mkv")
+        late.complete(app.vela.player.subtitles.SidecarResult(listOf(java.io.File("/cache/first.srt")), true))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(emptyList<Pair<String, Boolean>>(), controller.subtitleAdds)
+    }
+
+    @Test
+    fun `a picked subtitle file is added and selected once playback is ready`() {
+        val controller = FakePlaybackController()
+        val picked = java.io.File("/cache/subtitles/local/picked.smi")
+        val viewModel = PlayerViewModel(controller, importSubtitle = { picked })
+        viewModel.openMedia(Uri.parse("content://media/external/video/media/3"), "movie.mkv")
+        controller.status = PlaybackStatus.Paused
+        viewModel.refreshPlaybackState()
+        viewModel.loadSubtitleFile(Uri.parse("content://downloads/picked.smi"))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(picked.absolutePath to true), controller.subtitleAdds)
+    }
+
     private class FakePlaybackAudioFocus(
         private val events: MutableList<String>? = null,
         var granted: Boolean = true,
@@ -223,8 +271,13 @@ class PlayerViewModelTest {
         private val loadResult: Result<Unit> = Result.success(Unit),
         private val events: MutableList<String>? = null,
     ) : PlaybackController {
-        val subtitles = mutableListOf<String>()
-        override fun addSubtitle(uri: String): Boolean { subtitles.add(uri); return true }
+        val subtitleAdds = mutableListOf<Pair<String, Boolean>>()
+        val subtitles get() = subtitleAdds.map { it.first }
+        val selections = mutableListOf<Pair<String, Long?>>()
+        var trackList = emptyList<MediaTrack>()
+        override fun addSubtitle(uri: String, select: Boolean): Boolean { subtitleAdds.add(uri to select); return true }
+        override fun selectTrack(type: String, id: Long?): Boolean { selections.add(type to id); return true }
+        override fun tracks(): List<MediaTrack> = trackList
         val loadedUris = mutableListOf<Uri>()
         val pausedValues = mutableListOf<Boolean>()
         var status = PlaybackStatus.Loading

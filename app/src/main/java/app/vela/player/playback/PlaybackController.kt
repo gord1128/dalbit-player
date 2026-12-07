@@ -19,7 +19,7 @@ interface PlaybackController {
     fun seekTo(seconds: Double): Boolean = false
 
     fun tracks(): List<MediaTrack> = emptyList()
-    fun addSubtitle(uri: String): Boolean = false
+    fun addSubtitle(uri: String, select: Boolean = true): Boolean = false
     fun selectTrack(type: String, id: Long?): Boolean = false
     fun setOption(name: String, value: String): Boolean = false
     fun saveWatchLater(): Boolean = false

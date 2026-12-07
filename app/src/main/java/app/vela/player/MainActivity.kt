@@ -29,6 +29,7 @@ import app.vela.player.playback.BecomingNoisyReceiver
 import app.vela.player.playback.NativeMpv
 import app.vela.player.playback.PlaybackState
 import app.vela.player.playback.PlayerViewModel
+import app.vela.player.subtitles.LocalSidecars
 import app.vela.player.ui.VelaApp
 import kotlinx.coroutines.launch
 
@@ -82,12 +83,15 @@ class MainActivity : ComponentActivity() {
                 val audioFocus = AudioFocusManager(appContext, controller)
                 val smb = SmbPlaybackManager(appContext)
                 val shaders = ShaderManager(appContext, NativeMpv)
+                val sidecars = LocalSidecars(appContext, NativeMpv.fontsDirectory(appContext))
                 return PlayerViewModel(
                     controller,
                     prepareSmb = smb::prepareSmbStream,
                     closeSmb = smb::close,
                     applyShader = { preset, deband -> shaders.applyShader(preset, deband) },
                     audioFocus = audioFocus,
+                    prepareSidecars = sidecars::prepare,
+                    importSubtitle = sidecars::import,
                 ) as T
             }
         })[PlayerViewModel::class.java]
@@ -109,11 +113,23 @@ class MainActivity : ComponentActivity() {
         val openDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             uri?.let(::openMedia)
         }
+        // Subtitle MIME types are unreliable on Android (.smi/.ass are often octet-stream).
+        val openSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let(viewModel::loadSubtitleFile)
+        }
+        val openSubtitleFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            if (tree != null) {
+                contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                viewModel.rescanSidecars()
+            }
+        }
 
         setContent {
             VelaApp(
                 viewModel = viewModel,
                 onOpenVideo = { openDocument.launch(arrayOf("video/*")) },
+                onOpenSubtitle = { openSubtitle.launch(arrayOf("*/*")) },
+                onAllowSubtitleFolder = { openSubtitleFolder.launch(null) },
                 onSurfaceCreated = { surface ->
                     viewModel.attachSurface(hostToken, surface)
                 },

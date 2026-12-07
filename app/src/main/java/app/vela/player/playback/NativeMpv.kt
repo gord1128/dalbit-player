@@ -18,7 +18,7 @@ internal interface NativeMpvBridge {
     fun seekTo(seconds: Double): Boolean = false
 
     fun tracks(): List<MediaTrack> = emptyList()
-    fun addSubtitle(uri: String): Boolean = false
+    fun addSubtitle(uri: String, select: Boolean = true): Boolean = false
     fun selectTrack(type: String, id: Long?): Boolean = false
     fun setOption(name: String, value: String): Boolean = false
     fun saveWatchLater(): Boolean = false
@@ -35,8 +35,32 @@ internal object NativeMpv : NativeMpvBridge {
         val appContext = context.applicationContext
         val watchLaterDirectory = File(appContext.filesDir, "watch-later")
         if (!watchLaterDirectory.isDirectory && !watchLaterDirectory.mkdirs()) return false
-        return nativeConfigure(appContext, watchLaterDirectory.absolutePath)
+        val configDirectory = configDirectory(appContext)
+        val fontsDirectory = fontsDirectory(appContext)
+        if (!fontsDirectory.isDirectory && !fontsDirectory.mkdirs()) return false
+        File(configDirectory, "fonts.conf").writeText(fontsConf(File(appContext.cacheDir, "fontconfig")))
+        return nativeConfigure(appContext, watchLaterDirectory.absolutePath, configDirectory.absolutePath)
     }
+
+    /** mpv config-dir; libass reads ~~/fonts.conf from here. */
+    private fun configDirectory(context: Context) = File(context.filesDir, "mpv")
+
+    /** mpv's default sub-fonts-dir (~~/fonts): fonts staged here are loaded when a subtitle track starts. */
+    fun fontsDirectory(context: Context) = File(configDirectory(context), "fonts")
+
+    // Mirrors mpv-android: Android ships no fontconfig config, so point it at the system fonts.
+    private fun fontsConf(cacheDirectory: File) = """
+        <fontconfig>
+        <dir>/system/fonts/</dir>
+        <dir>/product/fonts/</dir>
+        <cachedir>${cacheDirectory.absolutePath}</cachedir>
+        <alias><family>serif</family><prefer><family>Noto Serif</family></prefer></alias>
+        <alias><family>sans-serif</family><prefer>
+        <family>Roboto</family><family>Noto Sans CJK KR</family><family>Noto Sans</family>
+        </prefer></alias>
+        <alias><family>monospace</family><prefer><family>Droid Sans Mono</family></prefer></alias>
+        </fontconfig>
+    """.trimIndent()
 
     override fun initialize(): Boolean = loadFailure == null && nativeInitialize()
 
@@ -80,8 +104,8 @@ internal object NativeMpv : NativeMpvBridge {
         }.getOrDefault(emptyList())
     }
 
-    override fun addSubtitle(uri: String): Boolean =
-        loadFailure == null && uri.isNotBlank() && '\u0000' !in uri && nativeAddSubtitle(uri)
+    override fun addSubtitle(uri: String, select: Boolean): Boolean =
+        loadFailure == null && uri.isNotBlank() && '\u0000' !in uri && nativeAddSubtitle(uri, select)
 
     override fun selectTrack(type: String, id: Long?): Boolean =
         loadFailure == null && type in listOf("audio", "sub") &&
@@ -107,11 +131,11 @@ internal object NativeMpv : NativeMpvBridge {
     }
 
     private external fun nativeTracks(): ByteArray?
-    private external fun nativeAddSubtitle(uri: String): Boolean
+    private external fun nativeAddSubtitle(uri: String, select: Boolean): Boolean
     private external fun nativeSelectTrack(type: String, id: Long): Boolean
     private external fun nativeSetOption(name: String, value: String): Boolean
     private external fun nativeInitialize(): Boolean
-    private external fun nativeConfigure(context: Context, watchLaterDirectory: String): Boolean
+    private external fun nativeConfigure(context: Context, watchLaterDirectory: String, configDirectory: String): Boolean
     private external fun nativeSaveWatchLater(): Boolean
     private external fun nativeLoad(uri: String): Boolean
     private external fun nativeSetPaused(paused: Boolean): Boolean

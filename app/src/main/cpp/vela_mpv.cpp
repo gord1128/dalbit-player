@@ -28,6 +28,8 @@ std::thread event_thread;
 bool resume_after_surface_attach = false;
 std::string surface_size;
 std::string watch_later_directory;
+// Holds fonts.conf and fonts/ (sub-fonts-dir default ~~/fonts) for libass.
+std::string config_directory;
 // Codes are shared with PlaybackStatus.kt, independently of enum ordinals.
 enum PlaybackStatus { EMPTY = 0, LOADING = 1, PLAYING = 2, PAUSED = 3, ENDED = 4, FAILED = 5 };
 std::mutex state_mutex;
@@ -185,16 +187,20 @@ bool detach_surface(JNIEnv* env) {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_app_vela_player_playback_NativeMpv_nativeConfigure(
-    JNIEnv* env, jobject, jobject context, jstring watch_later_path) {
+    JNIEnv* env, jobject, jobject context, jstring watch_later_path, jstring config_path) {
     std::lock_guard<std::mutex> lock(mpv_mutex);
-    if (context == nullptr || watch_later_path == nullptr) return JNI_FALSE;
+    if (context == nullptr || watch_later_path == nullptr || config_path == nullptr) return JNI_FALSE;
     if (application_context != nullptr)
         return env->IsSameObject(application_context, context);
     const char* path = env->GetStringUTFChars(watch_later_path, nullptr);
     if (path == nullptr) return JNI_FALSE;
     std::string path_value(path);
     env->ReleaseStringUTFChars(watch_later_path, path);
-    if (path_value.empty()) return JNI_FALSE;
+    const char* config = env->GetStringUTFChars(config_path, nullptr);
+    if (config == nullptr) return JNI_FALSE;
+    std::string config_value(config);
+    env->ReleaseStringUTFChars(config_path, config);
+    if (path_value.empty() || config_value.empty()) return JNI_FALSE;
     JavaVM* vm = nullptr;
     if (env->GetJavaVM(&vm) != JNI_OK || vm == nullptr) return JNI_FALSE;
     if (av_jni_set_java_vm(vm, nullptr) < 0) return JNI_FALSE;
@@ -206,6 +212,7 @@ Java_app_vela_player_playback_NativeMpv_nativeConfigure(
         return JNI_FALSE;
     }
     watch_later_directory = path_value;
+    config_directory = config_value;
     return JNI_TRUE;
 }
 
@@ -225,7 +232,10 @@ Java_app_vela_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject) {
     mpv_set_option_string(mpv, "vo", "gpu-next");
     mpv_set_option_string(mpv, "hwdec", "mediacodec-copy");
     mpv_set_option_string(mpv, "keep-open", "yes");
-    if (watch_later_directory.empty() ||
+    if (watch_later_directory.empty() || config_directory.empty() ||
+        // libmpv defaults to config=no, which hides ~~/fonts.conf and ~~/fonts from libass.
+        mpv_set_option_string(mpv, "config", "yes") < 0 ||
+        mpv_set_option_string(mpv, "config-dir", config_directory.c_str()) < 0 ||
         mpv_set_option_string(mpv, "save-position-on-quit", "yes") < 0 ||
         mpv_set_option_string(mpv, "resume-playback", "yes") < 0 ||
         mpv_set_option_string(mpv, "watch-later-directory", watch_later_directory.c_str()) < 0 ||
@@ -594,7 +604,7 @@ Java_app_vela_player_playback_NativeMpv_nativeTracks(JNIEnv* env, jobject) {
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_app_vela_player_playback_NativeMpv_nativeAddSubtitle(JNIEnv* env, jobject, jstring uri) {
+Java_app_vela_player_playback_NativeMpv_nativeAddSubtitle(JNIEnv* env, jobject, jstring uri, jboolean select) {
     std::lock_guard<std::mutex> lock(mpv_mutex);
     if (!initialized() || !uri) return JNI_FALSE;
     const char* value = env->GetStringUTFChars(uri, nullptr);
@@ -602,7 +612,8 @@ Java_app_vela_player_playback_NativeMpv_nativeAddSubtitle(JNIEnv* env, jobject, 
     if (!*value) { env->ReleaseStringUTFChars(uri, value); return JNI_FALSE; }
     char* previous = mpv_get_property_string(mpv, "sid");
     // Reparse on each import so a changed sub-codepage takes effect. Older tracks stay available.
-    const char* command[] = {"sub-add", value, "select", nullptr};
+    // "auto" adds the track without changing the current selection.
+    const char* command[] = {"sub-add", value, select ? "select" : "auto", nullptr};
     const int status = mpv_command(mpv, command);
     env->ReleaseStringUTFChars(uri, value);
     if (status < 0 && previous) mpv_set_property_string(mpv, "sid", previous);
