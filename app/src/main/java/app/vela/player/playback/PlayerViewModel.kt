@@ -4,8 +4,9 @@ import android.net.Uri
 import android.view.Surface
 import androidx.lifecycle.viewModelScope
 import app.vela.player.net.SmbStreamResult
+import app.vela.player.subtitles.SidecarFile
 import app.vela.player.subtitles.SidecarResult
-import java.io.File
+import java.nio.charset.Charset
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -20,12 +21,16 @@ class PlayerViewModel(
     private val closeSmb: () -> Unit = {},
     private val applyShader: (ShaderPreset, Boolean) -> Boolean = { _, _ -> false },
     private val audioFocus: PlaybackAudioFocus = NoOpPlaybackAudioFocus,
-    /** Finds same-named subtitles for a local video; isCurrent guards against a newer openMedia. */
-    private val prepareSidecars: (suspend (Uri, String, () -> Boolean) -> SidecarResult)? = null,
-    /** Normalizes a user-picked subtitle file into a playable path. */
-    private val importSubtitle: (suspend (Uri) -> File?)? = null,
+    /** Finds same-named subtitles for a local video: (video, name, reset cache, isCurrent, charset per source). */
+    private val prepareSidecars: (suspend (Uri, String, Boolean, () -> Boolean, (String) -> Charset?) -> SidecarResult)? = null,
+    /** Normalizes a user-picked subtitle file (null charset = detect) into a playable cache file. */
+    private val importSubtitle: (suspend (Uri, Charset?) -> SidecarFile?)? = null,
+    /** Rewrites a cached subtitle from its source with another charset. */
+    private val reencodeSubtitle: (suspend (SidecarFile, Charset?) -> Boolean)? = null,
+    /** Per-video subtitle memory; null keeps nothing between openings. */
+    library: PlaybackLibrary? = null,
 ) : ViewModel() {
-    private data class PendingSubtitle(val path: String, val select: Boolean)
+    private val subtitles = SubtitleSession(controller, library)
 
     // Only generation/visibility markers survive recreation; no Activity or Surface is retained.
     private var hostGeneration = 0L
@@ -103,14 +108,16 @@ class PlayerViewModel(
     private val mutableControlError = MutableStateFlow<String?>(null)
     private var preparationJob: Job? = null
     private var sidecarJob: Job? = null
+    private var rescanJob: Job? = null
+    private var encodingJob: Job? = null
     @Volatile private var mediaGeneration = 0L
     private var preparedUri: Uri? = null
-    private var pendingSubtitles = emptyList<PendingSubtitle>()
     private var localMedia: Pair<Uri, String>? = null
-    private val mutableTracks = MutableStateFlow<List<MediaTrack>>(emptyList())
     private val mutableSubtitleFolderAccess = MutableStateFlow(true)
     /** Audio and subtitle tracks of the current media, refreshed when they can change. */
-    val tracks: StateFlow<List<MediaTrack>> = mutableTracks.asStateFlow()
+    val tracks: StateFlow<List<MediaTrack>> = subtitles.tracks
+    /** Delay and encoding of the selected subtitle. */
+    val subtitleControls: StateFlow<SubtitleControls> = subtitles.controls
     /** False when no folder grant covers the local video, so sidecar subtitles cannot be found. */
     val subtitleFolderAccess: StateFlow<Boolean> = mutableSubtitleFolderAccess.asStateFlow()
     private val mutableShader = MutableStateFlow(ShaderPreset.None)
@@ -138,11 +145,15 @@ class PlayerViewModel(
     fun openMedia(uri: Uri, displayName: String) {
         preparationJob?.cancel()
         sidecarJob?.cancel()
+        rescanJob?.cancel()
+        encodingJob?.cancel()
         val generation = ++mediaGeneration
         preparedUri = null
-        pendingSubtitles = emptyList()
         localMedia = null
-        mutableTracks.value = emptyList()
+        subtitles.reset(uri, displayName)
+        // IO work only sees snapshots of this video's memory, never the live main-thread state.
+        val charsets = subtitles.charsetSnapshot()
+        val picks = subtitles.rememberedPicked
         mutableSubtitleFolderAccess.value = true
         pausePendingLoad = false
         mutableTimeline.value = PlaybackTimeline()
@@ -160,8 +171,12 @@ class PlayerViewModel(
                 try {
                     val result = prepare(uri)
                     if (generation != mediaGeneration) return@launch
+                    val picked = importPicks(picks, charsets)
+                    if (generation != mediaGeneration) return@launch
                     preparedUri = result.streamUri
-                    pendingSubtitles = result.subtitleFiles.mapIndexed { index, file -> PendingSubtitle(file.absolutePath, index == 0) }
+                    // SMB sidecars cannot be re-read for another encoding; the key is the sibling smb:// path.
+                    val base = uri.toString().substringBeforeLast('/')
+                    subtitles.offerInitial(result.subtitleFiles.map { SidecarFile(it, "$base/${Uri.encode(it.name)}", null) } + picked)
                     pendingMedia = uri to displayName
                     startPendingMedia()
                 } catch (e: CancellationException) {
@@ -176,25 +191,59 @@ class PlayerViewModel(
             closeSmb()
             pendingMedia = uri to displayName
             startPendingMedia()
-            if (uri.scheme == "content" || uri.scheme == "file") {
-                localMedia = uri to displayName
-                findSidecars(generation)
+            val prepare = prepareSidecars
+            val local = uri.scheme == "content" || uri.scheme == "file"
+            if (local) localMedia = uri to displayName
+            sidecarJob = viewModelScope.launch {
+                var found = emptyList<SidecarFile>()
+                if (local && prepare != null) {
+                    try {
+                        val result = prepare(uri, displayName, true, { generation == mediaGeneration }, charsets)
+                        if (generation != mediaGeneration) return@launch
+                        mutableSubtitleFolderAccess.value = result.folderAccessible
+                        found = result.subtitles
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Picked files, the remembered selection and the delay must still be applied.
+                    }
+                }
+                if (generation != mediaGeneration) return@launch
+                val picked = importPicks(picks, charsets)
+                if (generation != mediaGeneration) return@launch
+                subtitles.offerInitial(found + picked)
+                refreshPlaybackState()
+            }
+        }
+    }
+
+    private suspend fun importPicks(picks: List<ExternalSubtitle>, charsets: (String) -> Charset?): List<SidecarFile> {
+        val import = importSubtitle ?: return emptyList()
+        // A picked file that was deleted or lost its permission is skipped; its remembered key falls back.
+        return picks.mapNotNull { picked ->
+            try {
+                import(Uri.parse(picked.uri), charsets(picked.uri))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
         }
     }
 
     /** Re-runs the sidecar search, e.g. after the user granted a folder. */
     fun rescanSidecars() {
-        if (localMedia != null) findSidecars(mediaGeneration)
-    }
-
-    private fun findSidecars(generation: Long) {
         val prepare = prepareSidecars ?: return
         val (uri, displayName) = localMedia ?: return
-        sidecarJob?.cancel()
-        sidecarJob = viewModelScope.launch {
+        val generation = mediaGeneration
+        val initial = sidecarJob
+        rescanJob?.cancel()
+        rescanJob = viewModelScope.launch {
+            // Never race the first batch: it carries the remembered picks and selection.
+            initial?.join()
+            if (generation != mediaGeneration) return@launch
             val result = try {
-                prepare(uri, displayName) { generation == mediaGeneration }
+                prepare(uri, displayName, false, { generation == mediaGeneration }, subtitles.charsetSnapshot())
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -202,40 +251,66 @@ class PlayerViewModel(
             }
             if (generation != mediaGeneration) return@launch
             mutableSubtitleFolderAccess.value = result.folderAccessible
-            // The best match is shown by default, ahead of embedded tracks; the rest stay selectable.
-            pendingSubtitles = pendingSubtitles +
-                result.subtitles.mapIndexed { index, file -> PendingSubtitle(file.absolutePath, index == 0) }
+            subtitles.offerRescan(result.subtitles)
             refreshPlaybackState()
         }
     }
 
-    /** Adds a user-picked subtitle file to the current media and shows it. */
+    /** Adds a user-picked subtitle file to the current media, shows it and remembers it. */
     fun loadSubtitleFile(uri: Uri) {
         val import = importSubtitle ?: return
         if (acceptedMedia == null && pendingMedia == null) return
         val generation = mediaGeneration
+        encodingJob?.cancel()
         viewModelScope.launch {
             val file = try {
-                import(uri)
+                import(uri, subtitles.charsetFor(uri.toString()))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 null
             }
             if (generation != mediaGeneration) return@launch
-            if (file == null) {
+            if (file == null || !subtitles.offerPicked(file, isPlayable())) {
                 mutableControlError.value = "자막 파일을 열 수 없습니다"
                 return@launch
             }
-            pendingSubtitles = pendingSubtitles + PendingSubtitle(file.absolutePath, select = true)
             refreshPlaybackState()
         }
     }
 
     fun selectSubtitleTrack(id: Long?) {
-        if (!controller.selectTrack("sub", id)) mutableControlError.value = "자막을 바꿀 수 없습니다"
-        mutableTracks.value = controller.tracks()
+        encodingJob?.cancel()
+        if (!subtitles.select(id)) mutableControlError.value = "자막을 바꿀 수 없습니다"
     }
+
+    fun setSubtitleDelay(seconds: Double) {
+        if (!subtitles.controls.value.delayEnabled) return
+        if (!subtitles.setDelay(seconds)) mutableControlError.value = "자막 싱크를 바꿀 수 없습니다"
+    }
+
+    /** Re-decodes the selected external subtitle with [encoding] and remembers it for this video. */
+    fun setSubtitleEncoding(encoding: SubtitleEncoding) {
+        val reencode = reencodeSubtitle ?: return
+        val target = subtitles.reencodeTarget() ?: return
+        val generation = mediaGeneration
+        encodingJob?.cancel()
+        encodingJob = viewModelScope.launch {
+            val rewritten = try {
+                reencode(target, encoding.charset())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (generation != mediaGeneration) return@launch
+            if (!rewritten || !subtitles.onReencoded(target, encoding)) {
+                mutableControlError.value = "자막 인코딩을 바꿀 수 없습니다"
+            }
+        }
+    }
+
+    private fun isPlayable() = mutableState.value is PlaybackState.Ready || mutableState.value is PlaybackState.Ended
 
     private fun startPendingMedia() {
         val (uri, displayName) = pendingMedia ?: return
@@ -290,14 +365,8 @@ class PlayerViewModel(
             }
         }
         val playable = mutableState.value is PlaybackState.Ready || mutableState.value is PlaybackState.Ended
-        if (playable && pendingSubtitles.isNotEmpty()) {
-            pendingSubtitles.forEach { subtitle ->
-                if (!controller.addSubtitle(subtitle.path, subtitle.select)) mutableControlError.value = "외부 자막을 불러올 수 없습니다"
-            }
-            pendingSubtitles = emptyList()
-            mutableTracks.value = controller.tracks()
-        } else if (playable && !wasPlayable) {
-            mutableTracks.value = controller.tracks()
+        if (playable && !subtitles.onPlayable(becamePlayable = !wasPlayable)) {
+            mutableControlError.value = "외부 자막을 불러올 수 없습니다"
         }
         mutableTimeline.value = if (playable) controller.timeline() else PlaybackTimeline()
     }

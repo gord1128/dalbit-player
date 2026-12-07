@@ -27,6 +27,7 @@ import app.vela.player.playback.LibMpvPlaybackController
 import app.vela.player.playback.AudioFocusManager
 import app.vela.player.playback.BecomingNoisyReceiver
 import app.vela.player.playback.NativeMpv
+import app.vela.player.playback.PlaybackLibrary
 import app.vela.player.playback.PlaybackState
 import app.vela.player.playback.PlayerViewModel
 import app.vela.player.subtitles.LocalSidecars
@@ -92,6 +93,8 @@ class MainActivity : ComponentActivity() {
                     audioFocus = audioFocus,
                     prepareSidecars = sidecars::prepare,
                     importSubtitle = sidecars::import,
+                    reencodeSubtitle = sidecars::reencode,
+                    library = PlaybackLibrary(appContext),
                 ) as T
             }
         })[PlayerViewModel::class.java]
@@ -115,7 +118,14 @@ class MainActivity : ComponentActivity() {
         }
         // Subtitle MIME types are unreliable on Android (.smi/.ass are often octet-stream).
         val openSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            uri?.let(viewModel::loadSubtitleFile)
+            if (uri == null) return@registerForActivityResult
+            // Kept so the picked subtitle can be reloaded the next time this video opens.
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // Some providers grant only temporary access; the file still loads now.
+            }
+            viewModel.loadSubtitleFile(uri)
         }
         val openSubtitleFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
             if (tree != null) {

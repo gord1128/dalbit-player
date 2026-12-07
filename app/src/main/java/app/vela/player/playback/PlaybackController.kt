@@ -21,6 +21,7 @@ interface PlaybackController {
     fun tracks(): List<MediaTrack> = emptyList()
     fun addSubtitle(uri: String, select: Boolean = true): Boolean = false
     fun selectTrack(type: String, id: Long?): Boolean = false
+    fun reloadSubtitle(id: Long): Boolean = false
     fun setOption(name: String, value: String): Boolean = false
     fun saveWatchLater(): Boolean = false
     fun setSubtitlePosition(position: Int): Boolean = setOption("sub-pos", position.toString())

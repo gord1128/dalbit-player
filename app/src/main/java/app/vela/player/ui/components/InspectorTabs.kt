@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.vela.player.playback.MediaTrack
 import app.vela.player.playback.ShaderPreset
+import app.vela.player.playback.SubtitleControls
+import app.vela.player.playback.SubtitleEncoding
 
 enum class InspectorTab(val title: String) {
     Video("비디오"),
@@ -136,10 +138,9 @@ fun SubtitlesTabContent(
     onOpenSubtitle: () -> Unit,
     subtitleFolderAccess: Boolean,
     onAllowSubtitleFolder: () -> Unit,
-    subDelaySeconds: Double,
+    controls: SubtitleControls,
     onSubDelayChange: (Double) -> Unit,
-    currentCodepage: String,
-    onSelectCodepage: (String) -> Unit,
+    onSelectEncoding: (SubtitleEncoding) -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -171,23 +172,37 @@ fun SubtitlesTabContent(
         }
 
         item {
+            val delay = controls.delaySeconds
             Text("자막 싱크", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
-            Text(String.format("%.1f 초", subDelaySeconds), color = Color.LightGray, fontSize = 12.sp)
+            Text(
+                if (controls.delayEnabled) String.format(java.util.Locale.US, "%+.1f 초", delay).replace("+0.0", "0.0")
+                else "자막을 켜면 조절할 수 있습니다",
+                color = Color.LightGray,
+                fontSize = 12.sp,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onSubDelayChange(subDelaySeconds - 0.5) }) { Text("-0.5s") }
-                Button(onClick = { onSubDelayChange(0.0) }) { Text("0s") }
-                Button(onClick = { onSubDelayChange(subDelaySeconds + 0.5) }) { Text("+0.5s") }
+                Button(enabled = controls.delayEnabled, onClick = { onSubDelayChange(delay - 0.5) }) { Text("-0.5s") }
+                Button(enabled = controls.delayEnabled, onClick = { onSubDelayChange(0.0) }) { Text("0s") }
+                Button(enabled = controls.delayEnabled, onClick = { onSubDelayChange(delay + 0.5) }) { Text("+0.5s") }
             }
         }
 
         item {
-            Text("한국어 자막 인코딩", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("자막 인코딩", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("auto" to "자동", "cp949" to "CP949", "utf-8" to "UTF-8").forEach { (code, label) ->
-                    ShaderChip(label, currentCodepage == code) { onSelectCodepage(code) }
+                listOf(
+                    SubtitleEncoding.Auto to "자동",
+                    SubtitleEncoding.Korean to "CP949",
+                    SubtitleEncoding.Utf8 to "UTF-8",
+                ).forEach { (encoding, label) ->
+                    ShaderChip(label, controls.encoding == encoding, enabled = controls.encodingEnabled) { onSelectEncoding(encoding) }
                 }
+            }
+            if (!controls.encodingEnabled) {
+                Spacer(Modifier.height(6.dp))
+                Text("외부 자막 파일을 고르면 바꿀 수 있습니다", color = Color.LightGray, fontSize = 12.sp)
             }
         }
     }
@@ -224,17 +239,28 @@ private fun InfoItem(label: String, value: String) {
 }
 
 @Composable
-private fun ShaderChip(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun ShaderChip(text: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) Color.White else Color(0x26FFFFFF))
-            .clickable(onClick = onClick)
+            .background(
+                when {
+                    selected && enabled -> Color.White
+                    selected -> Color(0x33FFFFFF)
+                    else -> Color(0x26FFFFFF)
+                }
+            )
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
         Text(
             text = text,
-            color = if (selected) Color(0xFF16161A) else Color.White,
+            color = when {
+                selected && enabled -> Color(0xFF16161A)
+                selected -> Color(0x99FFFFFF)
+                enabled -> Color.White
+                else -> Color(0x66FFFFFF)
+            },
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
         )

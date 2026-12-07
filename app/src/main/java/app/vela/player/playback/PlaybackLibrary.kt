@@ -6,6 +6,9 @@ import org.json.JSONObject
 
 /** Stores metadata only. Removing history or settings never touches media files. */
 class PlaybackLibrary(context: Context) {
+    private companion object {
+        const val MAX_RECORDS = 300
+    }
     private val preferences = context.applicationContext.getSharedPreferences("playback-library-v1", Context.MODE_PRIVATE)
     private val records = linkedMapOf<String, RecentMedia>()
     private val hidden = preferences.getStringSet("hidden-history", emptySet()).orEmpty().toMutableSet()
@@ -18,19 +21,31 @@ class PlaybackLibrary(context: Context) {
         }
     }
 
+    @Synchronized
     fun recent(): List<RecentMedia> = records.values.filter { it.uri !in hidden }.sortedByDescending { it.updatedAt }.take(100)
+    @Synchronized
     fun find(uri: String): RecentMedia? = records[uri]
+    @Synchronized
     fun save(media: RecentMedia) {
         records[media.uri] = media
         hidden.remove(media.uri)
+        while (records.size > MAX_RECORDS) {
+            val oldest = records.values.minByOrNull { it.updatedAt } ?: break
+            records.remove(oldest.uri)
+            hidden.remove(oldest.uri)
+        }
         persist()
     }
+    @Synchronized
     fun remove(uri: String) { hidden.add(uri); persist() }
+    @Synchronized
     fun clearHistory() { hidden.addAll(records.keys); persist() }
+    @Synchronized
     fun resetMediaSettings(uri: String) {
         records[uri]?.let { records[uri] = it.copy(settings = MediaSettings()); persist() }
     }
 
+    @Synchronized
     fun appSettings(): AppSettings {
         val value = runCatching { JSONObject(preferences.getString("app", "{}")) }.getOrElse { JSONObject() }
         return AppSettings(
@@ -42,6 +57,7 @@ class PlaybackLibrary(context: Context) {
             swipeVolume = value.optBoolean("volume", true),
         )
     }
+    @Synchronized
     fun saveAppSettings(value: AppSettings) {
         preferences.edit().putString("app", JSONObject().put("scale", value.subtitleScale)
             .put("position", value.subtitlePosition).put("doubleTap", value.doubleTapSeek)
@@ -104,7 +120,7 @@ class PlaybackLibrary(context: Context) {
         return MediaSettings(
             fit = runCatching { VideoFit.valueOf(value.optString("fit")) }.getOrDefault(VideoFit.Fit),
             audioId = if (value.has("audio") && !value.isNull("audio")) value.optLong("audio") else null,
-            subtitle = value.optString("subtitle", "auto"), externalSubtitles = subtitles,
+            subtitle = value.optString("subtitle", "auto").ifBlank { "auto" }, externalSubtitles = subtitles,
             subtitleStyles = styles,
         )
     }

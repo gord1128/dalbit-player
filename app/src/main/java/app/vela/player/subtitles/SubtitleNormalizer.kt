@@ -26,9 +26,17 @@ object SubtitleNormalizer {
         }
     }
 
-    fun normalize(rawBytes: ByteArray, filename: String): NormalizedSubtitle {
+    fun normalize(
+        rawBytes: ByteArray,
+        filename: String,
+        forcedCharset: Charset? = null
+    ): NormalizedSubtitle {
         val format = detectFormat(filename)
-        val (decodedText, encoding) = decodeBytes(rawBytes)
+        val (decodedText, encoding) = if (forcedCharset != null) {
+            decodeWithForcedCharset(rawBytes, forcedCharset)
+        } else {
+            decodeBytes(rawBytes)
+        }
 
         val cleanText = if (format == "sami") {
             cleanSami(decodedText)
@@ -53,6 +61,20 @@ object SubtitleNormalizer {
             lower.endsWith(".vtt") -> "vtt"
             else -> "unknown"
         }
+    }
+
+    private fun decodeWithForcedCharset(bytes: ByteArray, charset: Charset): Pair<String, Charset> {
+        val hasUtf8Bom = bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() &&
+            bytes[1] == 0xBB.toByte() &&
+            bytes[2] == 0xBF.toByte()
+        val text = if (hasUtf8Bom && charset == StandardCharsets.UTF_8) {
+            String(bytes, 3, bytes.size - 3, StandardCharsets.UTF_8)
+        } else {
+            // Malformed input is replaced, not reported.
+            String(bytes, charset)
+        }
+        return text to charset
     }
 
     private fun decodeBytes(bytes: ByteArray): Pair<String, Charset> {

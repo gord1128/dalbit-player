@@ -239,11 +239,13 @@ Java_app_vela_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject) {
         mpv_set_option_string(mpv, "save-position-on-quit", "yes") < 0 ||
         mpv_set_option_string(mpv, "resume-playback", "yes") < 0 ||
         mpv_set_option_string(mpv, "watch-later-directory", watch_later_directory.c_str()) < 0 ||
-        mpv_set_option_string(mpv, "watch-later-options", "start,sid,aid,volume,audio-delay,sub-delay") < 0) {
+        mpv_set_option_string(mpv, "watch-later-options", "start,aid,volume,audio-delay") < 0) {
         destroy(env);
         return JNI_FALSE;
     }
     mpv_set_option_string(mpv, "audio-buffer", "0.2");
+    // The mpv instance is reused across files; a subtitle choice (e.g. off) must not leak into the next one.
+    mpv_set_option_string(mpv, "reset-on-next-file", "sid");
     // Text subtitles sit low; HomeScreen lifts every subtitle above the controls with sub-pos.
     mpv_set_option_string(mpv, "sub-margin-y", "20");
     if (!surface_size.empty() &&
@@ -533,6 +535,19 @@ bool has_track(const std::string& type, int64_t id) {
     }
     return false;
 }
+bool external_track(const std::string& type, int64_t id) {
+    OwnedNode tracks;
+    if (mpv_get_property(mpv, "track-list", MPV_FORMAT_NODE, &tracks.value) < 0 ||
+        tracks.value.format != MPV_FORMAT_NODE_ARRAY || !tracks.value.u.list ||
+        !tracks.value.u.list->values) return false;
+    for (int i = 0; i < tracks.value.u.list->num; ++i) {
+        const auto& track = tracks.value.u.list->values[i];
+        const auto* track_id = member(track, "id");
+        if (track_id && track_id->format == MPV_FORMAT_INT64 && track_id->u.int64 == id &&
+            type == string_member(track, "type")) return flag_member(track, "external");
+    }
+    return false;
+}
 bool allowed_option(const std::string& name, const std::string& value) {
     if (name == "mute" || name == "keepaspect" || name == "deband") return value == "yes" || value == "no";
     if (name == "loop-file") return value == "inf" || value == "no";
@@ -593,7 +608,8 @@ Java_app_vela_player_playback_NativeMpv_nativeTracks(JNIEnv* env, jobject) {
             ",\"title\":" + json_string(string_member(track, "title")) +
             ",\"language\":" + json_string(string_member(track, "lang")) +
             ",\"selected\":" + (flag_member(track, "selected") ? "true" : "false") +
-            ",\"external\":" + (flag_member(track, "external") ? "true" : "false") + "}";
+            ",\"external\":" + (flag_member(track, "external") ? "true" : "false") +
+            ",\"externalFilename\":" + json_string(string_member(track, "external-filename")) + "}";
     }
     json += ']';
     // ByteArray uses real UTF-8; NewStringUTF would corrupt supplementary Unicode.
@@ -620,6 +636,16 @@ Java_app_vela_player_playback_NativeMpv_nativeAddSubtitle(JNIEnv* env, jobject, 
     if (status < 0 && previous) mpv_set_property_string(mpv, "sid", previous);
     mpv_free(previous);
     return status >= 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_vela_player_playback_NativeMpv_nativeReloadSubtitle(JNIEnv*, jobject, jlong id) {
+    std::lock_guard<std::mutex> lock(mpv_mutex);
+    if (!initialized() || id < 0 || !external_track("sub", id)) return JNI_FALSE;
+    const std::string track_id = std::to_string(id);
+    // Re-reads the rewritten cache file; mpv replaces the track (new id) and keeps it selected.
+    const char* command[] = {"sub-reload", track_id.c_str(), nullptr};
+    return mpv_command(mpv, command) >= 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

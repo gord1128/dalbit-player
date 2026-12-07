@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.vela.player.playback.MediaTrack
 import app.vela.player.playback.ShaderPreset
+import app.vela.player.playback.SubtitleControls
+import app.vela.player.playback.SubtitleEncoding
 
 @Composable
 fun QuickInspectorDrawer(
@@ -43,10 +45,9 @@ fun QuickInspectorDrawer(
     onOpenSubtitle: () -> Unit = {},
     subtitleFolderAccess: Boolean = true,
     onAllowSubtitleFolder: () -> Unit = {},
-    subDelaySeconds: Double = 0.0,
+    subtitleControls: SubtitleControls = SubtitleControls(),
     onSubDelayChange: (Double) -> Unit = {},
-    currentCodepage: String = "auto",
-    onSelectCodepage: (String) -> Unit = {},
+    onSelectEncoding: (SubtitleEncoding) -> Unit = {},
     mediaUri: String? = null,
     displayName: String? = null,
     bufferBytes: Long = 0L,
@@ -153,10 +154,9 @@ fun QuickInspectorDrawer(
                             onOpenSubtitle = onOpenSubtitle,
                             subtitleFolderAccess = subtitleFolderAccess,
                             onAllowSubtitleFolder = onAllowSubtitleFolder,
-                            subDelaySeconds = subDelaySeconds,
+                            controls = subtitleControls,
                             onSubDelayChange = onSubDelayChange,
-                            currentCodepage = currentCodepage,
-                            onSelectCodepage = onSelectCodepage
+                            onSelectEncoding = onSelectEncoding
                         )
                         InspectorTab.Info -> InfoTabContent(
                             mediaUri = mediaUri,

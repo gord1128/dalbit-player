@@ -58,6 +58,9 @@ fun HomeScreen(
     onOpenSubtitle: () -> Unit = {},
     subtitleFolderAccess: Boolean = true,
     onAllowSubtitleFolder: () -> Unit = {},
+    subtitleControls: app.vela.player.playback.SubtitleControls = app.vela.player.playback.SubtitleControls(),
+    onSubDelayChange: (Double) -> Unit = {},
+    onSelectEncoding: (app.vela.player.playback.SubtitleEncoding) -> Unit = {},
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
@@ -219,6 +222,9 @@ fun HomeScreen(
                 onOpenSubtitle = onOpenSubtitle,
                 subtitleFolderAccess = subtitleFolderAccess,
                 onAllowSubtitleFolder = onAllowSubtitleFolder,
+                subtitleControls = subtitleControls,
+                onSubDelayChange = onSubDelayChange,
+                onSelectEncoding = onSelectEncoding,
                 displayName = ready?.displayName ?: ended?.displayName,
                 mediaUri = ready?.uri?.toString() ?: ended?.uri?.toString(),
                 modifier = Modifier.align(Alignment.CenterEnd)

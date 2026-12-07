@@ -41,6 +41,8 @@ internal class LibMpvPlaybackController(
     override fun selectTrack(type: String, id: Long?): Boolean =
         initialized && native.selectTrack(type, id)
 
+    override fun reloadSubtitle(id: Long): Boolean = initialized && native.reloadSubtitle(id)
+
     override fun setOption(name: String, value: String): Boolean =
         initialized && native.setOption(name, value)
 

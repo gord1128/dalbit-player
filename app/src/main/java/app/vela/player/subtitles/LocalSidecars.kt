@@ -11,9 +11,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.charset.Charset
+import java.security.MessageDigest
+
+/**
+ * A normalized subtitle in the cache. [source] is the stable key of the original file (used for
+ * per-video memory); [readUri] re-reads it, or is null when it cannot be re-read (e.g. SMB).
+ */
+data class SidecarFile(val file: File, val source: String, val readUri: Uri?)
 
 /** Sidecar subtitles found for a local video; [folderAccessible] is false without a folder grant covering it. */
-data class SidecarResult(val subtitles: List<File>, val folderAccessible: Boolean)
+data class SidecarResult(val subtitles: List<SidecarFile>, val folderAccessible: Boolean)
 
 /**
  * Finds same-named subtitles and fonts next to a local (SAF) video through persisted folder grants,
@@ -28,46 +36,89 @@ class LocalSidecars(
     private val subtitleDirectory = File(context.cacheDir, "subtitles/local")
     private val lock = Mutex()
 
-    suspend fun prepare(video: Uri, videoName: String, isCurrent: () -> Boolean): SidecarResult =
-        withContext(Dispatchers.IO) {
-            val folder = runCatching { findFolder(video, videoName) }
-                .onFailure { Log.w(TAG, "folder lookup failed for $video", it) }.getOrNull()
-            val children = folder?.let { runCatching { children(it.tree, it.documentId) }.getOrNull() }.orEmpty()
-            Log.i(TAG, "sidecars: folder=${folder?.documentId} entries=${children.size}")
-            lock.withLock {
-                if (!isCurrent()) return@withLock SidecarResult(emptyList(), folder != null)
-                subtitleDirectory.deleteRecursively()
-                subtitleDirectory.mkdirs()
-                stageFonts(folder, children)
-                val byName = children.associateBy { it.name }
-                val subtitles = SubtitleMatcher.match(videoName, children.map { it.name }).mapNotNull { name ->
-                    val child = byName.getValue(name)
-                    if (child.size > MAX_SUBTITLE_BYTES) return@mapNotNull null
-                    runCatching {
-                        val bytes = resolver.openInputStream(child.uri(folder!!.tree))!!.use { it.readBytes() }
-                        writeNormalized(name, bytes)
-                    }.getOrNull()
-                }
-                SidecarResult(subtitles, folder != null)
+    /**
+     * [reset] drops the previous video's cached subtitles (initial search only, never on a rescan).
+     * [charsetFor] returns the remembered forced charset of a source key, null for detection.
+     */
+    suspend fun prepare(
+        video: Uri,
+        videoName: String,
+        reset: Boolean,
+        isCurrent: () -> Boolean,
+        charsetFor: (String) -> Charset?,
+    ): SidecarResult = withContext(Dispatchers.IO) {
+        // Clear before the (possibly slow) folder lookup so a file picked meanwhile is never deleted.
+        if (reset) lock.withLock { if (isCurrent()) subtitleDirectory.deleteRecursively() }
+        val folder = runCatching { findFolder(video, videoName) }
+            .onFailure { Log.w(TAG, "folder lookup failed for $video", it) }.getOrNull()
+        val children = folder?.let { runCatching { children(it.tree, it.documentId) }.getOrNull() }.orEmpty()
+        Log.i(TAG, "sidecars: folder=${folder?.documentId} entries=${children.size}")
+        lock.withLock {
+            if (!isCurrent()) return@withLock SidecarResult(emptyList(), folder != null)
+            stageFonts(folder, children)
+            val byName = children.associateBy { it.name }
+            val subtitles = SubtitleMatcher.match(videoName, children.map { it.name }).mapNotNull { name ->
+                val child = byName.getValue(name)
+                if (child.size > MAX_SUBTITLE_BYTES) return@mapNotNull null
+                // The plain document URI stays the same whichever folder grant covers the file.
+                val source = DocumentsContract.buildDocumentUri(folder!!.tree.authority, child.documentId).toString()
+                val readUri = child.uri(folder.tree)
+                runCatching { write(source, readUri, name, charsetFor(source)) }.getOrNull()
             }
+            SidecarResult(subtitles, folder != null)
         }
-
-    /** Normalizes a user-picked subtitle into the cache; null when it is not a supported subtitle. */
-    suspend fun import(subtitle: Uri): File? = withContext(Dispatchers.IO) {
-        val name = displayName(subtitle) ?: return@withContext null
-        if (name.substringAfterLast('.', "").lowercase() !in SubtitleMatcher.SUBTITLE_EXTENSIONS) return@withContext null
-        runCatching {
-            val bytes = resolver.openInputStream(subtitle)!!.use { it.readBytes() }
-            lock.withLock {
-                subtitleDirectory.mkdirs()
-                writeNormalized(name, bytes)
-            }
-        }.getOrNull()
     }
 
-    private fun writeNormalized(name: String, bytes: ByteArray): File {
-        val normalized = SubtitleNormalizer.normalize(bytes, name)
-        return File(subtitleDirectory, name).apply { writeText(normalized.cleanText, Charsets.UTF_8) }
+    /** Normalizes a user-picked subtitle into the cache; null when it is not a supported, readable subtitle. */
+    suspend fun import(subtitle: Uri, charset: Charset?): SidecarFile? = withContext(Dispatchers.IO) {
+        val name = runCatching { displayName(subtitle) }.getOrNull() ?: return@withContext null
+        if (name.substringAfterLast('.', "").lowercase() !in SubtitleMatcher.SUBTITLE_EXTENSIONS) return@withContext null
+        runCatching { lock.withLock { write(subtitle.toString(), subtitle, name, charset) } }.getOrNull()
+    }
+
+    /** Rewrites [subtitle]'s cache file from its source with [charset] (null = detection). */
+    suspend fun reencode(subtitle: SidecarFile, charset: Charset?): Boolean = withContext(Dispatchers.IO) {
+        val readUri = subtitle.readUri ?: return@withContext false
+        runCatching {
+            val bytes = readCapped(readUri)
+            val normalized = SubtitleNormalizer.normalize(bytes, subtitle.file.name, charset)
+            lock.withLock {
+                // The OS may clear the cache directory between runs; recreate it before writing.
+                subtitle.file.parentFile?.mkdirs()
+                val temporary = File(subtitle.file.parentFile, subtitle.file.name + ".tmp")
+                temporary.writeText(normalized.cleanText, Charsets.UTF_8)
+                val renamed = temporary.renameTo(subtitle.file)
+                if (!renamed) temporary.delete()
+                check(renamed)
+            }
+        }.isSuccess
+    }
+
+    private fun write(source: String, readUri: Uri, name: String, charset: Charset?): SidecarFile {
+        val bytes = readCapped(readUri)
+        val normalized = SubtitleNormalizer.normalize(bytes, name, charset)
+        // One directory per source keeps same-named files from different folders apart; the file
+        // keeps its original name because mpv shows it as the track title.
+        val directory = File(subtitleDirectory, sha256(source).take(16)).apply { mkdirs() }
+        val file = File(directory, File(name).name)
+        file.writeText(normalized.cleanText, Charsets.UTF_8)
+        return SidecarFile(file, source, readUri)
+    }
+
+    private fun sha256(value: String): String =
+        MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** Reads at most [MAX_SUBTITLE_BYTES]; some providers report no size, so the stream itself is bounded. */
+    private fun readCapped(uri: Uri): ByteArray = resolver.openInputStream(uri)!!.use { input ->
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            check(output.size() <= MAX_SUBTITLE_BYTES) { "subtitle too large" }
+        }
+        output.toByteArray()
     }
 
     /** Fonts in the video folder and its fonts/ child; the directory is rewritten only when the set changes. */

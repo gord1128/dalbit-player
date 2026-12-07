@@ -31,6 +31,7 @@ fun VelaApp(
     val controlError by viewModel.controlError.collectAsState()
     val tracks by viewModel.tracks.collectAsState()
     val subtitleFolderAccess by viewModel.subtitleFolderAccess.collectAsState()
+    val subtitleControls by viewModel.subtitleControls.collectAsState()
 
     MaterialTheme {
         Box(Modifier.fillMaxSize()) {
@@ -62,6 +63,9 @@ fun VelaApp(
                 onOpenSubtitle = onOpenSubtitle,
                 subtitleFolderAccess = subtitleFolderAccess,
                 onAllowSubtitleFolder = onAllowSubtitleFolder,
+                subtitleControls = subtitleControls,
+                onSubDelayChange = viewModel::setSubtitleDelay,
+                onSelectEncoding = viewModel::setSubtitleEncoding,
             )
         }
     }

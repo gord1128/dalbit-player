@@ -204,52 +204,221 @@ class PlayerViewModelTest {
         assertEquals(PlaybackState.Ready(uri, "sample.mp4", isPlaying = true), viewModel.state.value)
     }
 
+    private fun idle() = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    private fun library() = PlaybackLibrary(org.robolectric.RuntimeEnvironment.getApplication())
+    private fun sidecar(name: String, readable: Boolean = true) = app.vela.player.subtitles.SidecarFile(
+        java.io.File("/cache/subtitles/local/$name"), "content://doc/$name", if (readable) Uri.parse("content://tree/$name") else null)
+    private fun found(vararg files: app.vela.player.subtitles.SidecarFile) =
+        app.vela.player.subtitles.SidecarResult(files.toList(), folderAccessible = true)
+    private val video = Uri.parse("content://com.android.externalstorage.documents/document/primary%3AMovies%2Fmovie.mkv")
+
     @Test
     fun `local sidecar subtitles are shown by default instead of the embedded track`() {
         val controller = FakePlaybackController()
-        controller.trackList = listOf(MediaTrack(1, "sub", "English", "eng", selected = true, external = false))
-        val best = java.io.File("/cache/subtitles/local/movie.ko.srt")
-        val other = java.io.File("/cache/subtitles/local/movie.en.srt")
-        val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, _ ->
-            app.vela.player.subtitles.SidecarResult(listOf(best, other), folderAccessible = true)
-        })
-        val uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3AMovies%2Fmovie.mkv")
-        viewModel.openMedia(uri, "movie.mkv")
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        controller.addEmbedded(selected = true)
+        val best = sidecar("movie.ko.srt")
+        val other = sidecar("movie.en.srt")
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, _, _, _ -> found(best, other) })
+        viewModel.openMedia(video, "movie.mkv")
+        idle()
         controller.status = PlaybackStatus.Playing
         viewModel.refreshPlaybackState()
-        assertEquals(listOf(best.absolutePath to true, other.absolutePath to false), controller.subtitleAdds)
-        assertEquals(emptyList<Pair<String, Long?>>(), controller.selections)
+        assertEquals(listOf(best.file.absolutePath to true, other.file.absolutePath to false), controller.subtitleAdds)
+        assertEquals(best.file.absolutePath, controller.selectedSub()?.externalFilename)
     }
 
     @Test
     fun `sidecars found for a replaced video are not attached to the next one`() {
         val controller = FakePlaybackController()
         val late = kotlinx.coroutines.CompletableDeferred<app.vela.player.subtitles.SidecarResult>()
-        val viewModel = PlayerViewModel(controller, prepareSidecars = { uri, _, _ ->
-            if (uri.lastPathSegment == "1") late.await()
-            else app.vela.player.subtitles.SidecarResult(emptyList(), folderAccessible = true)
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { uri, _, _, _, _ ->
+            if (uri.lastPathSegment == "1") late.await() else found()
         })
         viewModel.openMedia(Uri.parse("content://media/external/video/media/1"), "first.mkv")
         viewModel.openMedia(Uri.parse("content://media/external/video/media/2"), "second.mkv")
-        late.complete(app.vela.player.subtitles.SidecarResult(listOf(java.io.File("/cache/first.srt")), true))
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        late.complete(found(sidecar("first.srt")))
+        idle()
         controller.status = PlaybackStatus.Playing
         viewModel.refreshPlaybackState()
         assertEquals(emptyList<Pair<String, Boolean>>(), controller.subtitleAdds)
     }
 
     @Test
-    fun `a picked subtitle file is added and selected once playback is ready`() {
+    fun `a picked subtitle file is added, selected and not added twice`() {
         val controller = FakePlaybackController()
-        val picked = java.io.File("/cache/subtitles/local/picked.smi")
-        val viewModel = PlayerViewModel(controller, importSubtitle = { picked })
+        val picked = sidecar("picked.smi")
+        val viewModel = PlayerViewModel(controller, importSubtitle = { _, _ -> picked })
         viewModel.openMedia(Uri.parse("content://media/external/video/media/3"), "movie.mkv")
         controller.status = PlaybackStatus.Paused
         viewModel.refreshPlaybackState()
         viewModel.loadSubtitleFile(Uri.parse("content://downloads/picked.smi"))
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(listOf(picked.absolutePath to true), controller.subtitleAdds)
+        idle()
+        viewModel.loadSubtitleFile(Uri.parse("content://downloads/picked.smi"))
+        idle()
+        assertEquals(listOf(picked.file.absolutePath to true), controller.subtitleAdds)
+        assertEquals(picked.file.absolutePath, controller.selectedSub()?.externalFilename)
+    }
+
+    @Test
+    fun `a remembered off choice survives sidecars that arrive after playback starts`() {
+        val library = library()
+        library.save(RecentMedia(video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "off")))
+        val controller = FakePlaybackController()
+        controller.addEmbedded(selected = true)
+        val late = kotlinx.coroutines.CompletableDeferred<app.vela.player.subtitles.SidecarResult>()
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, _, _, _ -> late.await() }, library = library)
+        viewModel.openMedia(video, "movie.mkv")
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(null, controller.selectedSub())
+        late.complete(found(sidecar("movie.ko.srt")))
+        idle()
+        assertEquals(listOf("/cache/subtitles/local/movie.ko.srt" to false), controller.subtitleAdds)
+        assertEquals(null, controller.selectedSub())
+    }
+
+    @Test
+    fun `a remembered sidecar is selected over the best match on reopen`() {
+        val library = library()
+        val best = sidecar("movie.ko.srt")
+        val chosen = sidecar("movie.en.srt")
+        library.save(RecentMedia(video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "uri:${chosen.source}")))
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, _, _, _ -> found(best, chosen) }, library = library)
+        viewModel.openMedia(video, "movie.mkv")
+        idle()
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(chosen.file.absolutePath, controller.selectedSub()?.externalFilename)
+    }
+
+    @Test
+    fun `a remembered picked file that cannot be read falls back to the best sidecar`() {
+        val library = library()
+        library.save(RecentMedia(video.toString(), "movie.mkv", settings = MediaSettings(
+            subtitle = "uri:content://gone/a.srt", externalSubtitles = listOf(ExternalSubtitle("content://gone/a.srt", "a.srt")))))
+        val controller = FakePlaybackController()
+        val best = sidecar("movie.ko.srt")
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, _, _, _ -> found(best) },
+            importSubtitle = { _, _ -> null }, library = library)
+        viewModel.openMedia(video, "movie.mkv")
+        idle()
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(best.file.absolutePath, controller.selectedSub()?.externalFilename)
+    }
+
+    @Test
+    fun `subtitle delay is kept per subtitle and restored when the video opens again`() {
+        val library = library()
+        val korean = sidecar("movie.ko.srt")
+        val english = sidecar("movie.en.srt")
+        fun open(controller: FakePlaybackController): PlayerViewModel {
+            val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, _, _, _ -> found(korean, english) }, library = library)
+            viewModel.openMedia(video, "movie.mkv")
+            idle()
+            controller.status = PlaybackStatus.Playing
+            viewModel.refreshPlaybackState()
+            return viewModel
+        }
+        val first = FakePlaybackController()
+        val viewModel = open(first)
+        viewModel.setSubtitleDelay(0.5)
+        assertEquals("0.50", first.options["sub-delay"])
+        viewModel.selectSubtitleTrack(first.trackFor(english).id)
+        assertEquals("0.00", first.options["sub-delay"])
+        assertEquals(0.0, viewModel.subtitleControls.value.delaySeconds, 0.0)
+
+        val second = FakePlaybackController()
+        open(second)
+        // The last choice (English, no delay) is restored; Korean keeps its own delay for later.
+        assertEquals(english.file.absolutePath, second.selectedSub()?.externalFilename)
+        assertEquals("0.00", second.options["sub-delay"])
+        val koreanStyle = library.find(video.toString())!!.settings.subtitleStyles["uri:${korean.source}"]
+        assertEquals(0.5, koreanStyle!!.delay, 0.0)
+    }
+
+    @Test
+    fun `encoding changes reload the subtitle twice and later settings follow the new track`() {
+        val library = library()
+        val korean = sidecar("movie.ko.smi")
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, _, _, _ -> found(korean) },
+            reencodeSubtitle = { _, _ -> true }, library = library)
+        viewModel.openMedia(video, "movie.mkv")
+        idle()
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        viewModel.setSubtitleEncoding(SubtitleEncoding.Korean)
+        idle()
+        viewModel.setSubtitleEncoding(SubtitleEncoding.Utf8)
+        idle()
+        viewModel.setSubtitleDelay(-1.0)
+        assertEquals(2, controller.reloads)
+        assertEquals(korean.file.absolutePath, controller.selectedSub()?.externalFilename)
+        val style = library.find(video.toString())!!.settings.subtitleStyles["uri:${korean.source}"]!!
+        assertEquals(SubtitleEncoding.Utf8, style.encoding)
+        assertEquals(-1.0, style.delay, 0.0)
+        assertEquals("-1.00", controller.options["sub-delay"])
+    }
+
+    @Test
+    fun `encoding cannot be changed for embedded or unreadable subtitles`() {
+        val controller = FakePlaybackController()
+        controller.addEmbedded(selected = true)
+        var calls = 0
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, _, _, _ -> found(sidecar("movie.en.srt", readable = false)) },
+            reencodeSubtitle = { _, _ -> calls++; true })
+        viewModel.openMedia(video, "movie.mkv")
+        idle()
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(false, viewModel.subtitleControls.value.encodingEnabled)
+        viewModel.setSubtitleEncoding(SubtitleEncoding.Korean)
+        viewModel.selectSubtitleTrack(1)
+        viewModel.setSubtitleEncoding(SubtitleEncoding.Korean)
+        idle()
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun `a folder grant during the first search keeps the remembered subtitle`() {
+        val library = library()
+        val best = sidecar("movie.ko.srt")
+        val chosen = sidecar("movie.en.srt")
+        library.save(RecentMedia(video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "uri:${chosen.source}")))
+        val controller = FakePlaybackController()
+        val first = kotlinx.coroutines.CompletableDeferred<app.vela.player.subtitles.SidecarResult>()
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, reset, _, _ ->
+            if (reset) first.await() else found(best, chosen)
+        }, library = library)
+        viewModel.openMedia(video, "movie.mkv")
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        viewModel.rescanSidecars()
+        first.complete(found(best, chosen))
+        idle()
+        assertEquals(chosen.file.absolutePath, controller.selectedSub()?.externalFilename)
+        assertEquals(2, controller.subtitleAdds.size)
+    }
+
+    @Test
+    fun `a remembered sidecar is shown once a folder grant makes it reachable`() {
+        val library = library()
+        val chosen = sidecar("movie.en.srt")
+        library.save(RecentMedia(video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "uri:${chosen.source}")))
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, reset, _, _ ->
+            if (reset) app.vela.player.subtitles.SidecarResult(emptyList(), folderAccessible = false)
+            else found(sidecar("movie.ko.srt"), chosen)
+        }, library = library)
+        viewModel.openMedia(video, "movie.mkv")
+        idle()
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        viewModel.rescanSidecars()
+        idle()
+        assertEquals(chosen.file.absolutePath, controller.selectedSub()?.externalFilename)
     }
 
     private class FakePlaybackAudioFocus(
@@ -273,10 +442,36 @@ class PlayerViewModelTest {
     ) : PlaybackController {
         val subtitleAdds = mutableListOf<Pair<String, Boolean>>()
         val subtitles get() = subtitleAdds.map { it.first }
-        val selections = mutableListOf<Pair<String, Long?>>()
-        var trackList = emptyList<MediaTrack>()
-        override fun addSubtitle(uri: String, select: Boolean): Boolean { subtitleAdds.add(uri to select); return true }
-        override fun selectTrack(type: String, id: Long?): Boolean { selections.add(type to id); return true }
+        val options = mutableMapOf<String, String>()
+        var reloads = 0
+        private var trackList = emptyList<MediaTrack>()
+        private var nextId = 1L
+
+        fun addEmbedded(selected: Boolean) {
+            trackList = trackList + MediaTrack(nextId++, "sub", "English", "eng", selected, external = false)
+        }
+        fun selectedSub() = trackList.firstOrNull { it.type == "sub" && it.selected }
+        fun trackFor(file: app.vela.player.subtitles.SidecarFile) = trackList.first { it.externalFilename == file.file.absolutePath }
+
+        // Mirrors mpv: sub-add appends a track; select switches to it; sub-reload replaces it with a new id.
+        override fun addSubtitle(uri: String, select: Boolean): Boolean {
+            subtitleAdds.add(uri to select)
+            val track = MediaTrack(nextId++, "sub", uri.substringAfterLast('/'), null, false, external = true, externalFilename = uri)
+            trackList = trackList + track
+            if (select) selectTrack("sub", track.id)
+            return true
+        }
+        override fun selectTrack(type: String, id: Long?): Boolean {
+            trackList = trackList.map { it.copy(selected = it.type == type && it.id == id) }
+            return true
+        }
+        override fun reloadSubtitle(id: Long): Boolean {
+            val old = trackList.first { it.id == id }
+            reloads++
+            trackList = trackList.filterNot { it.id == id } + old.copy(id = nextId++)
+            return true
+        }
+        override fun setOption(name: String, value: String): Boolean { options[name] = value; return true }
         override fun tracks(): List<MediaTrack> = trackList
         val loadedUris = mutableListOf<Uri>()
         val pausedValues = mutableListOf<Boolean>()

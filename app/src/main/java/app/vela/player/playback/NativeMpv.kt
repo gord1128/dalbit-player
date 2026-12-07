@@ -20,6 +20,7 @@ internal interface NativeMpvBridge {
     fun tracks(): List<MediaTrack> = emptyList()
     fun addSubtitle(uri: String, select: Boolean = true): Boolean = false
     fun selectTrack(type: String, id: Long?): Boolean = false
+    fun reloadSubtitle(id: Long): Boolean = false
     fun setOption(name: String, value: String): Boolean = false
     fun saveWatchLater(): Boolean = false
 }
@@ -30,11 +31,29 @@ internal object NativeMpv : NativeMpvBridge {
             .forEach(System::loadLibrary)
     }.exceptionOrNull()
 
+    /** configure() reruns on every Activity onCreate (rotation); the stale-line sweep is needed once per process. */
+    @Volatile
+    private var watchLaterCleaned = false
+
     fun configure(context: Context): Boolean {
         if (loadFailure != null) return false
         val appContext = context.applicationContext
         val watchLaterDirectory = File(appContext.filesDir, "watch-later")
         if (!watchLaterDirectory.isDirectory && !watchLaterDirectory.mkdirs()) return false
+        if (!watchLaterCleaned) {
+            // The app owns sid and sub-delay now, so drop the stale lines mpv still writes into saved files.
+            for (file in watchLaterDirectory.listFiles().orEmpty()) {
+                if (!file.isFile) continue
+                runCatching {
+                    val text = file.readText()
+                    val kept = text.lines()
+                        .filterNot { it.startsWith("sid=") || it.startsWith("sub-delay=") }
+                        .joinToString("\n")
+                    if (kept != text) file.writeText(kept)
+                }
+            }
+            watchLaterCleaned = true
+        }
         val configDirectory = configDirectory(appContext)
         val fontsDirectory = fontsDirectory(appContext)
         if (!fontsDirectory.isDirectory && !fontsDirectory.mkdirs()) return false
@@ -98,7 +117,8 @@ internal object NativeMpv : NativeMpvBridge {
                     if (id < 0 || type !in listOf("audio", "sub")) continue
                     add(MediaTrack(id, type, track.optString("title"),
                         track.optString("language").takeIf { it.isNotBlank() },
-                        track.optBoolean("selected"), track.optBoolean("external")))
+                        track.optBoolean("selected"), track.optBoolean("external"),
+                        track.optString("externalFilename").takeIf { it.isNotBlank() }))
                 }
             }
         }.getOrDefault(emptyList())
@@ -111,6 +131,9 @@ internal object NativeMpv : NativeMpvBridge {
         loadFailure == null && type in listOf("audio", "sub") &&
             (id != null && id >= 0 || type == "sub" && id == null) &&
             nativeSelectTrack(type, id ?: -1)
+
+    override fun reloadSubtitle(id: Long): Boolean =
+        loadFailure == null && id >= 0 && nativeReloadSubtitle(id)
 
     override fun setOption(name: String, value: String): Boolean =
         loadFailure == null && '\u0000' !in name && '\u0000' !in value && nativeSetOption(name, value)
@@ -133,6 +156,7 @@ internal object NativeMpv : NativeMpvBridge {
     private external fun nativeTracks(): ByteArray?
     private external fun nativeAddSubtitle(uri: String, select: Boolean): Boolean
     private external fun nativeSelectTrack(type: String, id: Long): Boolean
+    private external fun nativeReloadSubtitle(id: Long): Boolean
     private external fun nativeSetOption(name: String, value: String): Boolean
     private external fun nativeInitialize(): Boolean
     private external fun nativeConfigure(context: Context, watchLaterDirectory: String, configDirectory: String): Boolean

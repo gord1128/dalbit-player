@@ -68,6 +68,55 @@ class SubtitleNormalizerTest {
     }
 
     @Test
+    fun testForcedUtf8WinsOverCp949Detection() {
+        val bytes = "한국어 자막".toByteArray(SubtitleNormalizer.CP949)
+
+        val normalized = SubtitleNormalizer.normalize(bytes, "conan.srt", Charsets.UTF_8)
+
+        assertFalse(normalized.cleanText.contains("한국어"))
+        assertEquals(Charsets.UTF_8, normalized.targetEncoding)
+    }
+
+    @Test
+    fun testForcedCp949WinsOverUtf8Detection() {
+        val bytes = "한국어 자막".toByteArray(Charsets.UTF_8)
+
+        val normalized = SubtitleNormalizer.normalize(bytes, "conan.srt", SubtitleNormalizer.CP949)
+
+        assertEquals(SubtitleNormalizer.CP949, normalized.targetEncoding)
+    }
+
+    @Test
+    fun testForcedUtf8DropsBom() {
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        val bytes = bom + "안녕".toByteArray(Charsets.UTF_8)
+
+        val normalized = SubtitleNormalizer.normalize(bytes, "conan.srt", Charsets.UTF_8)
+
+        assertEquals("안녕", normalized.cleanText)
+        assertEquals(Charsets.UTF_8, normalized.targetEncoding)
+    }
+
+    @Test
+    fun testForcedCp949StillCleansSamiEntities() {
+        val content = """
+            <SAMI>
+            <BODY>
+            <SYNC Start=1000><P Class=KRCC>
+            란 &amp; 코난
+            </BODY>
+            </SAMI>
+        """.trimIndent()
+        val bytes = content.toByteArray(SubtitleNormalizer.CP949)
+
+        val normalized = SubtitleNormalizer.normalize(bytes, "conan.smi", SubtitleNormalizer.CP949)
+
+        assertEquals("sami", normalized.format)
+        assertTrue(normalized.cleanText.contains("란 & 코난"))
+        assertFalse(normalized.cleanText.contains("&amp;"))
+    }
+
+    @Test
     fun testNormalizeNonSamiFormatsPreservesTags() {
         val assContent = """
             [Script Info]

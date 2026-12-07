@@ -8,6 +8,7 @@ data class MediaTrack(
     val language: String?,
     val selected: Boolean,
     val external: Boolean,
+    val externalFilename: String? = null,
 ) {
     fun displayTitle(): String = title.ifBlank { language ?: "트랙 $id" }
 }
