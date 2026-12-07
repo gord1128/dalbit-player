@@ -34,14 +34,12 @@ class SubtitleNormalizerTest {
     }
 
     @Test
-    fun testNormalizeCp949SamiWithBrokenFontTags() {
+    fun testNormalizeCp949SamiKeepsFontTagsForColors() {
         val rawBytes = sampleCp949BrokenSamiBytes()
         val normalized = SubtitleNormalizer.normalize(rawBytes, "Detective.Conan.smi")
 
         assertEquals("sami", normalized.format)
-        assertTrue(normalized.cleanText.contains("눈동자 속의 암살자"))
-        assertFalse(normalized.cleanText.contains("<font color="))
-        assertFalse(normalized.cleanText.contains("<FONT COLOR="))
+        assertTrue(normalized.cleanText.contains("<font color=\"red\">명탐정 코난: <font color=#00ff00>눈동자 속의 암살자"))
         assertTrue(normalized.cleanText.contains("<SYNC Start=1000>"))
     }
 

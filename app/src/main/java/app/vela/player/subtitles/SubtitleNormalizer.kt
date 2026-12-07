@@ -85,17 +85,13 @@ object SubtitleNormalizer {
     }
 
     fun cleanSami(rawText: String): String {
-        var text = rawText
-        // Strip font tags (both open and close, case-insensitive)
-        text = text.replace(Regex("""(?i)</?font[^>]*>"""), "")
-
-        // Normalize entities
-        text = text.replace(Regex("""(?i)&nbsp;"""), " ")
+        // <font> tags stay: FFmpeg's SAMI decoder turns them into colors, including unclosed or
+        // upper-case ones. It does not decode entities, so those are decoded here; non-ASCII text
+        // such as <기억상실> is then shown literally rather than parsed as a tag.
+        return rawText.replace(Regex("""(?i)&nbsp;"""), " ")
             .replace(Regex("""(?i)&quot;"""), "\"")
             .replace(Regex("""(?i)&amp;"""), "&")
             .replace(Regex("""(?i)&lt;"""), "<")
             .replace(Regex("""(?i)&gt;"""), ">")
-
-        return text
     }
 }

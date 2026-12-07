@@ -42,7 +42,7 @@ fun HomeScreen(
     onSeekTo: (Double) -> Unit = {},
     onReplay: () -> Unit = {},
     controlError: String? = null,
-    onSubtitleMarginChange: (Int) -> Unit = {},
+    onSubtitlePositionChange: (Int) -> Unit = {},
     onOpenInspector: () -> Unit = {},
     onToggleFullscreen: () -> Unit = {},
     onToggleSubtitles: () -> Unit = {},
@@ -90,8 +90,8 @@ fun HomeScreen(
     val capsuleActuallyVisible = mediaKey != null && (controlsVisible || ready?.isPlaying != true || accessible)
 
     LaunchedEffect(capsuleActuallyVisible, oscOuterHeightPx, viewportHeightPx, clearancePx) {
-        onSubtitleMarginChange(
-            IinaOscCapsule.calculateSubtitleMargin(
+        onSubtitlePositionChange(
+            IinaOscCapsule.calculateSubtitlePosition(
                 visible = capsuleActuallyVisible,
                 controlsOuterHeightPx = oscOuterHeightPx,
                 viewportHeightPx = viewportHeightPx,

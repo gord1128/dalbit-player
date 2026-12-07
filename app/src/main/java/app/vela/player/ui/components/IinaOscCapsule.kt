@@ -20,17 +20,20 @@ import androidx.compose.ui.unit.sp
 import app.vela.player.playback.PlaybackTimeline
 
 object IinaOscCapsule {
-    fun calculateSubtitleMargin(
+    /**
+     * mpv sub-pos (100 = unchanged) that lifts bottom subtitles above the visible controls.
+     * Unlike sub-margin-y, sub-pos also moves styled ASS subtitles.
+     */
+    fun calculateSubtitlePosition(
         visible: Boolean,
         controlsOuterHeightPx: Int = 0,
         viewportHeightPx: Int = 0,
         clearancePx: Int = 0
     ): Int {
-        if (!visible) return 20
-        if (controlsOuterHeightPx <= 0 || viewportHeightPx <= 0) return 80
-        val targetPx = controlsOuterHeightPx + clearancePx
-        val scaled = kotlin.math.ceil(targetPx.toDouble() * 720.0 / viewportHeightPx.toDouble()).toInt()
-        return maxOf(80, scaled)
+        if (!visible) return 100
+        if (controlsOuterHeightPx <= 0 || viewportHeightPx <= 0) return 89
+        val liftPercent = kotlin.math.ceil(100.0 * (controlsOuterHeightPx + clearancePx) / viewportHeightPx).toInt()
+        return (100 - liftPercent).coerceIn(0, 100)
     }
 
     fun formatTime(seconds: Double): String {

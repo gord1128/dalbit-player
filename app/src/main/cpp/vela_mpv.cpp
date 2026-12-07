@@ -244,6 +244,8 @@ Java_app_vela_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject) {
         return JNI_FALSE;
     }
     mpv_set_option_string(mpv, "audio-buffer", "0.2");
+    // Text subtitles sit low; HomeScreen lifts every subtitle above the controls with sub-pos.
+    mpv_set_option_string(mpv, "sub-margin-y", "20");
     if (!surface_size.empty() &&
         mpv_set_option_string(mpv, "android-surface-size", surface_size.c_str()) < 0) {
         destroy(env);
@@ -548,7 +550,6 @@ bool allowed_option(const std::string& name, const std::string& value) {
     else if (name == "sub-scale") { minimum = 0.25; maximum = 4; }
     else if (name == "sub-pos") { minimum = 0; maximum = 100; }
     else if (name == "sub-delay") { minimum = -600; maximum = 600; }
-    else if (name == "sub-margin-y") { minimum = 0; maximum = 300; }
     else if (name == "audio-delay") { minimum = -10; maximum = 10; }
     else if (name == "audio-buffer") { minimum = 0.05; maximum = 2.0; }
     else return false;

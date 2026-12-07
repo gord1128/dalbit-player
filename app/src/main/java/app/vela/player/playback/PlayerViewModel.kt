@@ -344,7 +344,7 @@ class PlayerViewModel(
         }
     }
 
-    fun setSubtitleMarginY(margin: Int) {
-        controller.setSubtitleMarginY(margin)
+    fun setSubtitlePosition(position: Int) {
+        controller.setSubtitlePosition(position)
     }
 }

@@ -52,7 +52,7 @@ fun VelaApp(
                 onSeekTo = viewModel::seekTo,
                 onReplay = viewModel::replay,
                 controlError = controlError,
-                onSubtitleMarginChange = viewModel::setSubtitleMarginY,
+                onSubtitlePositionChange = viewModel::setSubtitlePosition,
                 onToggleFullscreen = onToggleFullscreen,
                 onBrightnessChange = onBrightnessChange,
                 onVolumeChange = onVolumeChange,

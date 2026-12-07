@@ -13,12 +13,9 @@ import org.robolectric.annotation.Config
 class IinaOscCapsuleTest {
 
     @Test
-    fun testOscCapsuleVisibilityControlsSubtitleMargin() {
-        val marginVisible = IinaOscCapsule.calculateSubtitleMargin(visible = true)
-        assertEquals(80, marginVisible)
-
-        val marginHidden = IinaOscCapsule.calculateSubtitleMargin(visible = false)
-        assertEquals(20, marginHidden)
+    fun testOscCapsuleVisibilityControlsSubtitlePosition() {
+        assertEquals(89, IinaOscCapsule.calculateSubtitlePosition(visible = true))
+        assertEquals(100, IinaOscCapsule.calculateSubtitlePosition(visible = false))
     }
 
     @Test
@@ -29,26 +26,20 @@ class IinaOscCapsuleTest {
     }
 
     @Test
-    fun testDeXEnlargedViewportCalculatesScaledMargin() {
+    fun testDeXEnlargedViewportLiftsSubtitlesAboveControls() {
         val viewportHeight = 1349
         val bottomControlsExtent = 240
         val clearance = 24
 
-        // Old fixed 80 margin scaled back fails geometry inequality
-        val oldMargin = 80
-        val oldScaledBackPx = oldMargin * viewportHeight / 720.0
-        assertTrue(oldScaledBackPx < bottomControlsExtent + clearance)
-
-        // New calculation must yield margin 141 and clear bottom controls
-        val margin = IinaOscCapsule.calculateSubtitleMargin(
+        val position = IinaOscCapsule.calculateSubtitlePosition(
             visible = true,
             controlsOuterHeightPx = bottomControlsExtent,
             viewportHeightPx = viewportHeight,
             clearancePx = clearance
         )
-        assertEquals(141, margin)
+        assertEquals(80, position)
 
-        val scaledBackPx = margin * viewportHeight / 720.0
-        assertTrue(scaledBackPx >= bottomControlsExtent + clearance)
+        val liftPx = (100 - position) * viewportHeight / 100.0
+        assertTrue(liftPx >= bottomControlsExtent + clearance)
     }
 }
