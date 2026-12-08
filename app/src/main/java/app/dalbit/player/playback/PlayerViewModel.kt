@@ -45,6 +45,7 @@ class PlayerViewModel(
     private companion object {
         /** Resume point and recent-list progress are saved this often while playing (crash safety). */
         const val PROGRESS_INTERVAL_MS = 10_000L
+        const val REPLAY_GRACE_MS = 1_500L
     }
 
     private val subtitles = SubtitleSession(controller, library)
@@ -79,6 +80,9 @@ class PlayerViewModel(
                 persistProgress()
             }
             controller.setPaused(true)
+            // The next poll only runs after onStart; the state must not claim playback until then
+            // (PiP auto-enter, the media session and keep-screen-on read it).
+            (mutableState.value as? PlaybackState.Ready)?.let { if (it.isPlaying) mutableState.value = it.copy(isPlaying = false) }
             audioFocus.abandonFocus()
         }
         surfaceController?.detachSurface()
@@ -124,6 +128,16 @@ class PlayerViewModel(
     private var preparationJob: Job? = null
     private var episodeJob: Job? = null
     private val mutableEpisodes = MutableStateFlow(EpisodeNav())
+    private val mutableTouchLocked = MutableStateFlow(false)
+    /** Touch lock: the player ignores gestures and controls until unlocked. */
+    val touchLocked: StateFlow<Boolean> = mutableTouchLocked.asStateFlow()
+    private val mutableSkipPrompt = MutableStateFlow<SkipTarget?>(null)
+    /** The opening the user can skip right now, or null. */
+    val skipPrompt: StateFlow<SkipTarget?> = mutableSkipPrompt.asStateFlow()
+    private var openingTarget: SkipTarget? = null
+    private var skipDismissed = false
+    /** Until then, an Ended poll right after replay is the old EOF flag, not a new ending. */
+    private var replayUntil = 0L
     val episodes: StateFlow<EpisodeNav> = mutableEpisodes.asStateFlow()
     /** Library key of the media being opened or played. */
     private var currentKey: String? = null
@@ -133,6 +147,11 @@ class PlayerViewModel(
     private val mutableRecent = MutableStateFlow(library?.recent().orEmpty())
     val options: StateFlow<PlaybackOptions> = mutableOptions.asStateFlow()
     val mediaInfo: StateFlow<MediaInfo?> = mutableMediaInfo.asStateFlow()
+    private val mutableVideoSize = MutableStateFlow<Pair<Int, Int>?>(null)
+    /** Decoded video size for the PiP aspect ratio; null until the decoder reports it. */
+    val videoSize: StateFlow<Pair<Int, Int>?> = mutableVideoSize.asStateFlow()
+    /** Whether the current media's URI stays readable later (persisted grant, folder grant or NAS). */
+    private var currentPersistent = false
     /** Recently opened videos, newest first. */
     val recent: StateFlow<List<RecentMedia>> = mutableRecent.asStateFlow()
     private var sidecarJob: Job? = null
@@ -194,6 +213,7 @@ class PlayerViewModel(
         // A temporary grant must not replace a reopenable URI of the same file.
         val persistent = persistentAccess || uri.scheme == "smb"
         val keepOld = record != null && record.persistentAccess && !persistent
+        currentPersistent = persistent
         library?.update(key, uri.toString(), displayName) {
             it.copy(uri = if (keepOld) it.uri else uri.toString(), name = displayName, persistentAccess = persistent || keepOld)
         }
@@ -213,6 +233,7 @@ class PlayerViewModel(
         pendingMedia = null
         episodeJob?.cancel()
         mutableEpisodes.value = EpisodeNav()
+        resetPlayerControls()
         if (uri.scheme == "smb") {
             val prepare = prepareSmb
             if (prepare == null) {
@@ -392,6 +413,7 @@ class PlayerViewModel(
             },
             onFailure = {
                 audioFocus.abandonFocus()
+                if (uri.scheme == "smb") closeSmb()
                 mutableState.value = PlaybackState.Failed(uri, displayName, "이 영상을 열 수 없습니다")
             },
         )
@@ -410,12 +432,17 @@ class PlayerViewModel(
             PlaybackStatus.Playing -> PlaybackState.Ready(uri, displayName, true)
             PlaybackStatus.Paused -> PlaybackState.Ready(uri, displayName, false)
             PlaybackStatus.Ended -> {
-                audioFocus.abandonFocus()
-                PlaybackState.Ended(uri, displayName)
+                // mpv seeks asynchronously: eof-reached can still be set for a poll or two after replay.
+                if (clock() < replayUntil) mutableState.value
+                else {
+                    audioFocus.abandonFocus()
+                    PlaybackState.Ended(uri, displayName)
+                }
             }
             PlaybackStatus.Empty, PlaybackStatus.Failed -> {
                 acceptedMedia = null
                 audioFocus.abandonFocus()
+                if (uri.scheme == "smb") closeSmb()
                 PlaybackState.Failed(uri, displayName, "이 영상을 열 수 없습니다")
             }
         }
@@ -425,12 +452,18 @@ class PlayerViewModel(
         if (playable && !subtitles.onPlayable(becamePlayable = !wasPlayable)) {
             mutableControlError.value = "외부 자막을 불러올 수 없습니다"
         }
-        mutableTimeline.value = if (playable) controller.timeline() else PlaybackTimeline()
+        val timeline = if (playable) controller.timeline() else PlaybackTimeline()
+        mutableTimeline.value = timeline
+        if (state !is PlaybackState.Ready) mutableTouchLocked.value = false
+        mutableSkipPrompt.value = if (skipDismissed || state !is PlaybackState.Ready) null
+            else ChapterSkip.activeAt(openingTarget, timeline.positionSeconds)
         when {
             state is PlaybackState.Ended && !wasEnded -> markWatched()
             state is PlaybackState.Ready && state.isPlaying && clock() - lastProgressSave >= PROGRESS_INTERVAL_MS ->
                 persistProgress()
         }
+        // The size arrives with the first decoded frame, often a few polls after the file loaded.
+        if (playable && mutableVideoSize.value == null) mutableVideoSize.value = readVideoSize()
     }
 
     /** watch-later restored this file's options before playback began; show them and re-apply its fit. */
@@ -444,6 +477,8 @@ class PlayerViewModel(
         )
         // panscan/keepaspect are global in mpv: the previous file's fit would leak otherwise.
         applyFit(current.fit)
+        openingTarget = ChapterSkip.findOpening(controller.chapters(), controller.timeline().durationSeconds)
+        skipDismissed = false
     }
 
     /** Saves the resume point (mpv watch-later) and the recent-list progress of the loaded media. */
@@ -530,6 +565,7 @@ class PlayerViewModel(
         encodingJob?.cancel()
         episodeJob?.cancel()
         mutableEpisodes.value = EpisodeNav()
+        resetPlayerControls()
         ++mediaGeneration
         audioFocus.onUserPaused()
         controller.setPaused(true)
@@ -643,17 +679,32 @@ class PlayerViewModel(
         controller.setPaused(true)
     }
 
+    /** Media keys and the PiP action: resumes only while the player is visible (no background playback). */
+    fun play() {
+        if (!hostStarted) return
+        when (val state = mutableState.value) {
+            is PlaybackState.Ended -> replay()
+            is PlaybackState.Ready -> if (!state.isPlaying) resume()
+            else -> Unit
+        }
+    }
+
+    /** Idempotent, unlike a toggle: headset unplug can deliver a pause key and BECOMING_NOISY together. */
+    fun pause() {
+        if (mutableState.value !is PlaybackState.Ready) return
+        audioFocus.onUserPaused()
+        controller.setPaused(true)
+    }
+
     fun togglePlayback() {
         val ready = mutableState.value as? PlaybackState.Ready ?: return
         mutableControlError.value = null
-        if (ready.isPlaying) {
-            audioFocus.onUserPaused()
-            controller.setPaused(true)
-        } else if (audioFocus.requestFocus()) {
-            controller.setPaused(false)
-        } else {
-            mutableControlError.value = "오디오 포커스를 얻지 못했습니다"
-        }
+        if (ready.isPlaying) pause() else resume()
+    }
+
+    private fun resume() {
+        if (audioFocus.requestFocus()) controller.setPaused(false)
+        else mutableControlError.value = "오디오 포커스를 얻지 못했습니다"
     }
 
     fun seekTo(seconds: Double) {
@@ -673,10 +724,49 @@ class PlayerViewModel(
         }
         if (controller.seekTo(0.0)) {
             mutableControlError.value = null
+            replayUntil = clock() + REPLAY_GRACE_MS
             controller.setPaused(false)
         } else {
-            openMedia(ended.uri, ended.displayName)
+            openMedia(ended.uri, ended.displayName, persistentAccess = currentPersistent, knownKey = currentKey)
         }
+    }
+
+    fun setTouchLocked(locked: Boolean) {
+        mutableTouchLocked.value = locked && mutableState.value is PlaybackState.Ready
+    }
+
+    /** Jumps to the end of the offered opening. */
+    fun skipOpening() {
+        val target = mutableSkipPrompt.value ?: return
+        skipDismissed = true
+        mutableSkipPrompt.value = null
+        seekTo(target.endSeconds)
+    }
+
+    fun dismissSkip() {
+        skipDismissed = true
+        mutableSkipPrompt.value = null
+    }
+
+    /** Fixed jump for openings without chapters (a TV opening is about 85 s). */
+    fun skipForward(seconds: Double = 85.0) {
+        seekTo(mutableTimeline.value.positionSeconds + seconds)
+    }
+
+    /** Decoded video size for the PiP aspect ratio, or null before the video is known. */
+    private fun readVideoSize(): Pair<Int, Int>? {
+        val width = controller.property("width")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val height = controller.property("height")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        return width to height
+    }
+
+    private fun resetPlayerControls() {
+        mutableTouchLocked.value = false
+        mutableSkipPrompt.value = null
+        openingTarget = null
+        skipDismissed = false
+        replayUntil = 0L
+        mutableVideoSize.value = null
     }
 
     fun setSubtitlePosition(position: Int) {

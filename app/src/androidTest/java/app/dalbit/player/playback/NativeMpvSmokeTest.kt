@@ -23,6 +23,7 @@ class NativeMpvSmokeTest {
         try {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val intent = android.content.Intent(context, app.dalbit.player.MainActivity::class.java)
+                .setAction(android.content.Intent.ACTION_VIEW)
                 .setData(android.net.Uri.fromFile(file))
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             androidx.test.core.app.ActivityScenario.launch<app.dalbit.player.MainActivity>(intent).use { scenario ->
@@ -125,6 +126,77 @@ class NativeMpvSmokeTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun external_subtitle_reports_its_filename_and_reload_yields_a_new_track() {
+        val media = assetCopy("seek-recreation-30s.mp4", "subtitle-30s.mp4")
+        val subtitle = java.io.File.createTempFile("dalbit-subtitle-", ".srt", media.parentFile)
+        try {
+            withInitializedEngine {
+                assertTrue(NativeMpv.load(media.absolutePath))
+                awaitStatus(PlaybackStatus.Playing)
+                subtitle.writeText(subtitleText("Dalbit external subtitle"))
+                assertTrue(NativeMpv.addSubtitle(subtitle.absolutePath, select = true))
+                val added = awaitSubtitle()
+                assertTrue("added track is external", added.external)
+                assertEquals(subtitle.absolutePath, added.externalFilename)
+                subtitle.writeText(subtitleText("Dalbit reloaded subtitle"))
+                assertTrue(NativeMpv.reloadSubtitle(added.id))
+                val reloaded = awaitSubtitle(exceptId = added.id)
+                assertEquals(subtitle.absolutePath, reloaded.externalFilename)
+            }
+        } finally {
+            subtitle.delete()
+            media.delete()
+        }
+    }
+
+    @Test
+    fun timeline_maps_buffering_state_and_chapters_without_crashing() {
+        val file = silentWav(30)
+        try {
+            withInitializedEngine {
+                assertTrue(NativeMpv.load(file.absolutePath))
+                awaitStatus(PlaybackStatus.Playing)
+                val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+                while (NativeMpv.timeline().buffering && android.os.SystemClock.elapsedRealtime() < deadline) {
+                    android.os.SystemClock.sleep(20)
+                }
+                val timeline = NativeMpv.timeline()
+                assertTrue("position is a finite media time: $timeline",
+                    timeline.positionSeconds.isFinite() && timeline.positionSeconds >= 0.0)
+                assertTrue("local file has a known duration: $timeline", (timeline.durationSeconds ?: 0.0) >= 29.0)
+                assertTrue("cache time is unknown or absolute: $timeline",
+                    timeline.bufferedSeconds == null || timeline.bufferedSeconds >= 0.0)
+                assertFalse("a fully buffered local file must not report buffering", timeline.buffering)
+                assertFalse("nothing is being sought", timeline.seeking)
+                assertTrue("chapterless media reports no chapters", NativeMpv.chapters().isEmpty())
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun subtitleText(text: String) = "1\n00:00:00,000 --> 00:00:05,000\n$text\n"
+
+    private fun awaitSubtitle(exceptId: Long? = null): MediaTrack {
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            val track = NativeMpv.tracks().firstOrNull { it.type == "sub" && it.id != exceptId }
+            if (track != null) return track
+            android.os.SystemClock.sleep(20)
+        }
+        throw AssertionError("subtitle track never appeared: ${NativeMpv.tracks()}")
+    }
+
+    private fun assetCopy(asset: String, name: String): java.io.File {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val file = java.io.File(instrumentation.targetContext.cacheDir, name)
+        instrumentation.context.assets.open(asset).use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
+        return file
     }
 
     private fun silentWav(seconds: Int): java.io.File {

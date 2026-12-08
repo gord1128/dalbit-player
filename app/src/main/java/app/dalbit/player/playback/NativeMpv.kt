@@ -25,6 +25,7 @@ internal interface NativeMpvBridge {
     fun saveWatchLater(): Boolean = false
     fun deleteWatchLater(): Boolean = false
     fun property(name: String): String? = null
+    fun chapters(): List<MediaChapter> = emptyList()
 }
 
 internal object NativeMpv : NativeMpvBridge {
@@ -95,11 +96,15 @@ internal object NativeMpv : NativeMpvBridge {
     override fun timeline(): PlaybackTimeline {
         if (loadFailure != null) return PlaybackTimeline()
         val values = nativeTimeline() ?: return PlaybackTimeline()
-        if (values.size != 3) return PlaybackTimeline()
+        if (values.size < 3) return PlaybackTimeline()
+        val buffered = values.size >= 6
         return PlaybackTimeline(
             positionSeconds = values[0].takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
             durationSeconds = values[1].takeIf { it.isFinite() && it > 0.0 },
             seekable = values[2] == 1.0,
+            bufferedSeconds = if (buffered) values[3].takeIf { it.isFinite() && it >= 0.0 } else null,
+            buffering = buffered && values[4] == 1.0,
+            seeking = buffered && values[5] == 1.0,
         )
     }
 
@@ -123,6 +128,22 @@ internal object NativeMpv : NativeMpvBridge {
                         track.optString("externalFilename").takeIf { it.isNotBlank() }))
                 }
             }
+        }.getOrDefault(emptyList())
+    }
+
+    override fun chapters(): List<MediaChapter> {
+        if (loadFailure != null) return emptyList()
+        val bytes = nativeChapters() ?: return emptyList()
+        return runCatching {
+            val entries = JSONArray(bytes.toString(Charsets.UTF_8))
+            buildList {
+                for (index in 0 until entries.length()) {
+                    val chapter = entries.optJSONObject(index) ?: continue
+                    val time = chapter.optDouble("time", -1.0)
+                    if (!time.isFinite() || time < 0.0) continue
+                    add(MediaChapter(chapter.optString("title"), time))
+                }
+            }.sortedBy { it.startSeconds }
         }.getOrDefault(emptyList())
     }
 
@@ -162,6 +183,7 @@ internal object NativeMpv : NativeMpvBridge {
     }
 
     private external fun nativeTracks(): ByteArray?
+    private external fun nativeChapters(): ByteArray?
     private external fun nativeAddSubtitle(uri: String, select: Boolean): Boolean
     private external fun nativeSelectTrack(type: String, id: Long): Boolean
     private external fun nativeReloadSubtitle(id: Long): Boolean

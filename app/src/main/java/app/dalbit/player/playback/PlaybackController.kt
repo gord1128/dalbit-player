@@ -28,6 +28,7 @@ interface PlaybackController {
     fun deleteWatchLater(): Boolean = false
     /** An engine property as mpv formats it, or null when unavailable. */
     fun property(name: String): String? = null
+    fun chapters(): List<MediaChapter> = emptyList()
     fun setSubtitlePosition(position: Int): Boolean = setOption("sub-pos", position.toString())
 }
 

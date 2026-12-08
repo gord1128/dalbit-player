@@ -25,6 +25,9 @@ fun DalbitApp(
     onVolumeChange: (Float) -> Unit = {},
     onVolumeRelative: (Float) -> Unit = {},
     currentVolume: () -> Float = { 1.0f },
+    currentBrightness: () -> Float = { 0.7f },
+    /** The window is in picture-in-picture, so every overlay must stay out of the way. */
+    inPip: Boolean = false,
 ) {
     val shader by viewModel.shader.collectAsState()
     val deband by viewModel.deband.collectAsState()
@@ -38,6 +41,8 @@ fun DalbitApp(
     val mediaInfo by viewModel.mediaInfo.collectAsState()
     val recent by viewModel.recent.collectAsState()
     val episodes by viewModel.episodes.collectAsState()
+    val touchLocked by viewModel.touchLocked.collectAsState()
+    val skipPrompt by viewModel.skipPrompt.collectAsState()
     val nasServers by nasViewModel.servers.collectAsState()
     val nasBrowser by nasViewModel.browser.collectAsState()
 
@@ -103,6 +108,14 @@ fun DalbitApp(
                 hasNext = episodes.next != null,
                 onPrevious = viewModel::playPrevious,
                 onNext = viewModel::playNext,
+                inPip = inPip,
+                currentBrightness = currentBrightness,
+                touchLocked = touchLocked,
+                onSetTouchLocked = viewModel::setTouchLocked,
+                skipPrompt = skipPrompt,
+                onSkipOpening = viewModel::skipOpening,
+                onDismissSkip = viewModel::dismissSkip,
+                onSkipForward = { viewModel.skipForward() },
             )
         }
     }

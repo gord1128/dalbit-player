@@ -290,6 +290,7 @@ private fun NasServerDialog(
     var password by remember { mutableStateOf("") }
     val portValue = port.toIntOrNull()
     val portValid = portValue != null && portValue in 1..65535
+    val passwordMissing = initial == null && password.isEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -316,12 +317,14 @@ private fun NasServerDialog(
                     onValueChange = { password = it },
                     label = if (initial == null) "비밀번호" else "비밀번호 (비우면 유지)",
                     masked = true,
+                    isError = passwordMissing,
+                    supportingText = if (passwordMissing) "비밀번호를 입력하세요" else null,
                 )
             }
         },
         confirmButton = {
             TextButton(
-                enabled = portValid && host.isNotBlank() && share.isNotBlank(),
+                enabled = portValid && host.isNotBlank() && share.isNotBlank() && !passwordMissing,
                 onClick = {
                     val secret = if (password.isEmpty()) null else password.toCharArray()
                     password = ""

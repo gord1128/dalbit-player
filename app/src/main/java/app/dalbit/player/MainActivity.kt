@@ -1,18 +1,29 @@
 package app.dalbit.player
 
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
+import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -33,29 +44,57 @@ import app.dalbit.player.playback.BecomingNoisyReceiver
 import app.dalbit.player.playback.NativeMpv
 import app.dalbit.player.playback.PlaybackLibrary
 import app.dalbit.player.playback.PlaybackState
+import app.dalbit.player.playback.PlayerMediaSession
 import app.dalbit.player.playback.PlayerViewModel
 import app.dalbit.player.subtitles.LocalSidecars
 import app.dalbit.player.subtitles.SidecarCache
 import app.dalbit.player.ui.DalbitApp
 import app.dalbit.player.ui.NasViewModel
+import app.dalbit.player.ui.PipParams
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private companion object {
         /** The subtitle cache is trimmed once per process, not per Activity recreation. */
         var cacheHygieneStarted = false
+
+        const val ACTION_PIP_PLAY = "app.dalbit.player.action.PIP_PLAY"
+        const val ACTION_PIP_PAUSE = "app.dalbit.player.action.PIP_PAUSE"
     }
 
     private lateinit var viewModel: PlayerViewModel
     private lateinit var nasViewModel: NasViewModel
+    private lateinit var mediaSession: PlayerMediaSession
     private var hostToken = 0L
+    /** True between onStart and onStop; the media session is active only while the app is visible. */
+    private var hostStarted = false
     private var becomingNoisyReceiverRegistered = false
     private val becomingNoisyReceiver by lazy {
         BecomingNoisyReceiver(viewModel::pauseForBecomingNoisy)
     }
+    /** PiP play/pause action; registered while the host runs, so it also works inside picture-in-picture. */
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                ACTION_PIP_PLAY -> viewModel.play()
+                ACTION_PIP_PAUSE -> viewModel.pause()
+            }
+        }
+    }
+    private var pipActionReceiverRegistered = false
+    private val mediaSessionCallbacks = object : PlayerMediaSession.Callbacks {
+        override fun play() = viewModel.play()
+        override fun pause() = viewModel.pause()
+        override fun seekTo(seconds: Double) = viewModel.seekTo(seconds)
+        override fun next() = viewModel.playNext()
+        override fun previous() = viewModel.playPrevious()
+    }
+    /** Mirrored into DalbitApp so every overlay can hide while the window is in picture-in-picture. */
+    private val inPip = mutableStateOf(false)
     private val stateHandler = Handler(Looper.getMainLooper())
     private val refreshPlaybackState = object : Runnable {
         override fun run() {
@@ -66,6 +105,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         viewModel.startHost(hostToken)
+        hostStarted = true
         super.onStart()
         ContextCompat.registerReceiver(
             this,
@@ -74,7 +114,19 @@ class MainActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         becomingNoisyReceiverRegistered = true
+        ContextCompat.registerReceiver(
+            this,
+            pipActionReceiver,
+            IntentFilter().apply {
+                addAction(ACTION_PIP_PLAY)
+                addAction(ACTION_PIP_PAUSE)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        pipActionReceiverRegistered = true
         stateHandler.post(refreshPlaybackState)
+        updateMediaSession()
+        updatePipParams()
     }
 
     override fun onStop() {
@@ -83,7 +135,15 @@ class MainActivity : ComponentActivity() {
             unregisterReceiver(becomingNoisyReceiver)
             becomingNoisyReceiverRegistered = false
         }
+        if (pipActionReceiverRegistered) {
+            unregisterReceiver(pipActionReceiver)
+            pipActionReceiverRegistered = false
+        }
+        hostStarted = false
         viewModel.stopHost(hostToken, isChangingConfigurations)
+        // After stopHost: it clears isPlaying, so the session and PiP must read the paused state.
+        updateMediaSession()
+        updatePipParams()
         super.onStop()
     }
 
@@ -130,17 +190,31 @@ class MainActivity : ComponentActivity() {
         viewModel = ViewModelProvider(this, factory)[PlayerViewModel::class.java]
         nasViewModel = ViewModelProvider(this, factory)[NasViewModel::class.java]
         hostToken = viewModel.bindHost()
+        mediaSession = PlayerMediaSession(this, mediaSessionCallbacks)
+        inPip.value = isInPictureInPictureMode
+        addOnPictureInPictureModeChangedListener { info -> inPip.value = info.isInPictureInPictureMode }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.state.collect { state ->
+                // videoSize arrives after Ready, so the PiP ratio must be refreshed apart from state.
+                combine(viewModel.state, viewModel.videoSize) { state, _ -> state }.collect { state ->
                     val isPlaying = (state as? PlaybackState.Ready)?.isPlaying == true
                     if (isPlaying) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     } else {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
+                    if (state == PlaybackState.Empty) restoreWindowBrightness()
+                    updatePipParams()
                 }
+            }
+        }
+
+        // The session extrapolates position itself, so it only needs the raw values when one of them changes.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                combine(viewModel.state, viewModel.timeline, viewModel.options, viewModel.episodes) { _, _, _, _ -> }
+                    .collect { updateMediaSession() }
             }
         }
 
@@ -184,6 +258,8 @@ class MainActivity : ComponentActivity() {
                 onVolumeChange = ::setVolumeFraction,
                 onVolumeRelative = ::adjustVolume,
                 currentVolume = ::currentVolumeFraction,
+                currentBrightness = ::currentBrightness,
+                inPip = inPip.value,
             )
         }
 
@@ -213,12 +289,12 @@ class MainActivity : ComponentActivity() {
 
     private fun toggleFullscreen() {
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-        val isFullscreen = (window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0
+        // Root-window insets rather than a decorView listener: a listener there bypasses DecorView's own handling.
+        val isFullscreen =
+            ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.systemBars()) == false
         if (isFullscreen) {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             insetsController.show(WindowInsetsCompat.Type.systemBars())
         } else {
-            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             insetsController.hide(WindowInsetsCompat.Type.systemBars())
             insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
@@ -228,6 +304,74 @@ class MainActivity : ComponentActivity() {
         val lp = window.attributes
         lp.screenBrightness = brightness.coerceIn(0.01f, 1f)
         window.attributes = lp
+    }
+
+    /** Window brightness if the player already set one, else the system level, else a safe default. */
+    private fun currentBrightness(): Float {
+        val windowBrightness = window.attributes.screenBrightness
+        if (windowBrightness >= 0f) return windowBrightness.coerceIn(0.01f, 1f)
+        val systemLevel = runCatching {
+            Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+        }.getOrNull()
+        return systemLevel?.let { (it.toFloat() / 255f).coerceIn(0.01f, 1f) } ?: 0.5f
+    }
+
+    /** Back on the home screen the app must stop overriding the system brightness. */
+    private fun restoreWindowBrightness() {
+        val lp = window.attributes
+        if (lp.screenBrightness < 0f) return
+        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = lp
+    }
+
+    private fun updateMediaSession() {
+        val state = viewModel.state.value
+        val timeline = viewModel.timeline.value
+        val options = viewModel.options.value
+        val episodes = viewModel.episodes.value
+        val playing = (state as? PlaybackState.Ready)?.isPlaying == true
+        mediaSession.update(
+            active = hostStarted && (state is PlaybackState.Ready || state is PlaybackState.Ended),
+            playing = playing,
+            positionSeconds = timeline.positionSeconds,
+            durationSeconds = timeline.durationSeconds,
+            speed = options.speed,
+            title = (state as? PlaybackState.Ready)?.displayName ?: (state as? PlaybackState.Ended)?.displayName,
+            hasPrevious = episodes.previous != null,
+            hasNext = episodes.next != null,
+        )
+    }
+
+    /** Auto-enter only while a video plays; the ratio and the play/pause action are always current. */
+    private fun updatePipParams() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        val state = viewModel.state.value
+        val playing = (state as? PlaybackState.Ready)?.isPlaying == true
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(pipAspectRatio())
+            .setAutoEnterEnabled(hostStarted && playing)
+        if (state is PlaybackState.Ready || state is PlaybackState.Ended) {
+            params.setActions(listOf(pipAction(playing)))
+        }
+        setPictureInPictureParams(params.build())
+    }
+
+    private fun pipAspectRatio(): Rational {
+        val size = viewModel.videoSize.value
+        return PipParams.aspectRatio(size?.first, size?.second)
+    }
+
+    private fun pipAction(playing: Boolean): RemoteAction {
+        val action = if (playing) ACTION_PIP_PAUSE else ACTION_PIP_PLAY
+        val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        val label = if (playing) "일시정지" else "재생"
+        val pendingIntent = PendingIntent.getBroadcast(
+            this,
+            if (playing) 2 else 1,
+            Intent(action).setPackage(packageName),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return RemoteAction(Icon.createWithResource(this, icon), label, label, pendingIntent)
     }
 
     private fun adjustVolume(delta: Float) {
@@ -289,6 +433,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (::mediaSession.isInitialized) mediaSession.close()
         viewModel.retireHost(hostToken)
         super.onDestroy()
     }

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +20,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -34,6 +36,7 @@ import app.dalbit.player.playback.PlaybackOptions
 import app.dalbit.player.playback.PlaybackState
 import app.dalbit.player.playback.PlaybackTimeline
 import app.dalbit.player.playback.RecentMedia
+import app.dalbit.player.playback.SkipTarget
 import app.dalbit.player.ui.components.IinaOscCapsule
 import app.dalbit.player.ui.gestures.PlayerGestureOverlay
 import app.dalbit.player.ui.gestures.handleKeyEvent
@@ -66,7 +69,15 @@ fun HomeScreen(
     onBrightnessChange: (Float) -> Unit = {},
     onVolumeChange: (Float) -> Unit = {},
     currentVolume: () -> Float = { 1.0f },
+    currentBrightness: () -> Float = { 0.7f },
     onVolumeRelative: (Float) -> Unit = {},
+    inPip: Boolean = false,
+    touchLocked: Boolean = false,
+    onSetTouchLocked: (Boolean) -> Unit = {},
+    skipPrompt: SkipTarget? = null,
+    onSkipOpening: () -> Unit = {},
+    onDismissSkip: () -> Unit = {},
+    onSkipForward: () -> Unit = {},
     currentShader: app.dalbit.player.playback.ShaderPreset = app.dalbit.player.playback.ShaderPreset.None,
     onSelectShader: (app.dalbit.player.playback.ShaderPreset) -> Unit = {},
     debandEnabled: Boolean = false,
@@ -129,10 +140,43 @@ fun HomeScreen(
     }
 
     var inspectorOpen by remember(mediaKey) { mutableStateOf(false) }
+    // Touch lock: gestures, controls and keys are ignored until the unlock chip is tapped.
+    val locked = touchLocked
+    var unlockHintVisible by remember { mutableStateOf(false) }
+    var unlockHintToken by remember { mutableIntStateOf(0) }
+    var showBuffering by remember(mediaKey) { mutableStateOf(false) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var oscOuterHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val clearancePx = with(density) { 12.dp.roundToPx() }
+
+    LaunchedEffect(locked) {
+        if (locked) {
+            controlsVisible = false
+            inspectorOpen = false
+        } else {
+            unlockHintVisible = false
+        }
+    }
+
+    LaunchedEffect(unlockHintToken) {
+        if (unlockHintVisible) {
+            delay(3000)
+            unlockHintVisible = false
+        }
+    }
+
+    // Buffering shows at once; a short seek only counts when it outlives the 300 ms grace.
+    LaunchedEffect(timeline.buffering, timeline.seeking) {
+        when {
+            timeline.buffering -> showBuffering = true
+            timeline.seeking -> {
+                delay(300)
+                showBuffering = true
+            }
+            else -> showBuffering = false
+        }
+    }
 
     val openBrowser = nasBrowser
     BackHandler(enabled = mediaKey != null || state != PlaybackState.Empty || openBrowser != null) {
@@ -143,8 +187,18 @@ fun HomeScreen(
             else -> onNasClose()
         }
     }
+    // Registered after the handler above, so it wins while the screen is locked; back does nothing then.
+    BackHandler(enabled = locked) { }
 
-    val capsuleActuallyVisible = mediaKey != null && (controlsVisible || ready?.isPlaying != true || accessible)
+    val capsuleActuallyVisible = !inPip && !locked && mediaKey != null && (controlsVisible || ready?.isPlaying != true || accessible)
+
+    LaunchedEffect(capsuleActuallyVisible) {
+        if (!capsuleActuallyVisible) {
+            oscOuterHeightPx = 0
+            // The scrubber leaves the composition mid-drag without an end callback.
+            dragging = false
+        }
+    }
 
     LaunchedEffect(capsuleActuallyVisible, oscOuterHeightPx, viewportHeightPx, clearancePx) {
         onSubtitlePositionChange(
@@ -157,17 +211,19 @@ fun HomeScreen(
         )
     }
 
-    Box(modifier.fillMaxSize().onSizeChanged { viewportHeightPx = it.height }.pointerInput(mediaKey) {
+    Box(modifier.fillMaxSize().onSizeChanged { viewportHeightPx = it.height }.pointerInput(mediaKey, locked) {
         awaitPointerEventScope {
             while (true) {
-                if (awaitPointerEvent().type == PointerEventType.Move) {
+                // Touch already interacts through the gesture overlay; only a mouse wakes the controls.
+                val event = awaitPointerEvent()
+                if (!locked && event.type == PointerEventType.Move && event.changes.any { it.type == PointerType.Mouse }) {
                     controlsVisible = true
                     interaction++
                 }
             }
         }
     }.onKeyEvent { event ->
-        if (mediaKey == null || event.type != KeyEventType.KeyUp) false
+        if (locked || mediaKey == null || event.type != KeyEventType.KeyUp) false
         else handleKeyEvent(
             key = event.key,
             onTogglePlayback = { interact(); if (ended != null) onReplay() else onTogglePlayback() },
@@ -202,9 +258,21 @@ fun HomeScreen(
         )
     }.focusRequester(focusRequester).focusable()) {
         if (mediaKey != null) {
-            var screenBrightness by remember { mutableFloatStateOf(0.7f) }
+            if (locked) {
+                // The lock lets a tap through only to offer the unlock chip; every other gesture is ignored.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                unlockHintVisible = true
+                                unlockHintToken++
+                            }
+                        }
+                )
+            }
 
-            PlayerGestureOverlay(
+            if (!inPip && !locked) PlayerGestureOverlay(
                 onSingleTap = {
                     controlsVisible = !controlsVisible
                     interaction++
@@ -225,12 +293,9 @@ fun HomeScreen(
                         onSeekTo(target)
                     }
                 },
-                onBrightnessChange = { b ->
-                    screenBrightness = b
-                    onBrightnessChange(b)
-                },
+                onBrightnessChange = onBrightnessChange,
                 onVolumeChange = onVolumeChange,
-                currentBrightness = screenBrightness,
+                currentBrightness = currentBrightness,
                 currentVolume = currentVolume,
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = if (controlsVisible) "재생 조작 숨기기" else "재생 조작 표시" }
             )
@@ -263,11 +328,36 @@ fun HomeScreen(
                         hasNext = hasNext,
                         onPrevious = { interact(); onPrevious() },
                         onNext = { interact(); onNext() },
+                        onSkipForward = { interact(); onSkipForward() },
+                        onLock = { interact(); onSetTouchLocked(true) },
                     )
                 }
             }
 
-            app.dalbit.player.ui.components.QuickInspectorDrawer(
+            val skip = skipPrompt
+            if (skip != null && !inPip && !locked) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        // Measured above safeDrawingPadding, the capsule height already includes the bottom inset.
+                        .then(
+                            if (oscOuterHeightPx > 0) {
+                                Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                            } else {
+                                Modifier.safeDrawingPadding()
+                            }
+                        )
+                        .padding(
+                            end = 12.dp,
+                            bottom = with(density) { oscOuterHeightPx.toDp() } +
+                                if (oscOuterHeightPx > 0) 8.dp else 24.dp,
+                        )
+                ) {
+                    SkipChip(target = skip, onSkip = onSkipOpening, onDismiss = onDismissSkip)
+                }
+            }
+
+            if (!inPip && !locked) app.dalbit.player.ui.components.QuickInspectorDrawer(
                 isOpen = inspectorOpen,
                 currentShader = currentShader,
                 onSelectShader = onSelectShader,
@@ -343,7 +433,34 @@ fun HomeScreen(
             }
         }
 
-        if (controlError != null) {
+        if (showBuffering && mediaKey != null && !inPip) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center).size(28.dp),
+                color = Color.White,
+                strokeWidth = 2.dp,
+            )
+        }
+
+        if (locked && unlockHintVisible && !inPip) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xE616161A))
+                    .clickable {
+                        unlockHintVisible = false
+                        onSetTouchLocked(false)
+                        // Unlocking should reveal the controls again, then they auto-hide as usual.
+                        controlsVisible = true
+                        interaction++
+                    }
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                Text("잠금 해제", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
+        if (controlError != null && !inPip) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -356,6 +473,36 @@ fun HomeScreen(
             ) {
                 Text(controlError, color = Color.White, style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+}
+
+/** "오프닝 건너뛰기" offer above the controls, with a small dismiss button. */
+@Composable
+private fun SkipChip(target: SkipTarget, onSkip: () -> Unit, onDismiss: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xE616161A))
+            .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = target.label,
+            color = Color.White,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.clickable(onClick = onSkip).padding(vertical = 4.dp),
+        )
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onDismiss)
+                .semantics { contentDescription = "건너뛰기 닫기" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("✕", color = Color.LightGray, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

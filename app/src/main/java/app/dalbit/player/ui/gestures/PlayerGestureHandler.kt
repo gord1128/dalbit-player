@@ -121,7 +121,8 @@ fun PlayerGestureOverlay(
     onSeekRelative: (Double) -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
-    currentBrightness: Float,
+    /** Read when a brightness drag starts, so the drag never jumps from a stale value. */
+    currentBrightness: () -> Float,
     /** Read when a volume drag starts, so the drag never jumps from a stale value. */
     currentVolume: () -> Float,
     modifier: Modifier = Modifier,
@@ -141,7 +142,7 @@ fun PlayerGestureOverlay(
     val latestBrightness by rememberUpdatedState(currentBrightness)
     val latestVolume by rememberUpdatedState(currentVolume)
 
-    var localBrightness by remember { mutableFloatStateOf(currentBrightness) }
+    var localBrightness by remember { mutableFloatStateOf(currentBrightness()) }
     var localVolume by remember { mutableFloatStateOf(currentVolume()) }
     var accumulatedSeekDelta by remember { mutableDoubleStateOf(0.0) }
 
@@ -227,7 +228,7 @@ fun PlayerGestureOverlay(
                                     localVolume = latestVolume().coerceIn(0.0f, 1.0f)
                                 }
                                 if (axis == DragAxis.VERTICAL && startZone == GestureZone.LEFT) {
-                                    localBrightness = latestBrightness.coerceIn(0.01f, 1.0f)
+                                    localBrightness = latestBrightness().coerceIn(0.01f, 1.0f)
                                 }
                                 change.consume()
                                 continue

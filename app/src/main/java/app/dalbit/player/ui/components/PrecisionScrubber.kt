@@ -14,7 +14,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -32,6 +35,8 @@ fun PrecisionScrubber(
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
     var hoverProgress by remember { mutableStateOf<Float?>(null) }
+    // Bubble width for edge clamping; the initial guess only covers the first frame.
+    var previewWidth by remember { mutableStateOf(56.dp) }
 
     val trackHeight by animateDpAsState(
         targetValue = if (isDragging) 6.dp else 3.dp,
@@ -51,7 +56,9 @@ fun PrecisionScrubber(
                         val event = awaitPointerEvent()
                         when (event.type) {
                             PointerEventType.Move -> {
-                                val pos = event.changes.firstOrNull()?.position?.x
+                                val pos = event.changes
+                                    .firstOrNull { it.type == PointerType.Mouse }
+                                    ?.position?.x
                                 if (pos != null && size.width > 0) {
                                     hoverProgress = (pos / size.width).coerceIn(0f, 1f)
                                 }
@@ -138,9 +145,15 @@ fun PrecisionScrubber(
         val previewFraction = if (isDragging) dragProgress else hoverProgress
         if (previewFraction != null) {
             val previewSecs = previewFraction * validDuration
+            val density = LocalDensity.current
             Box(
                 modifier = Modifier
-                    .offset(x = ((width * previewFraction) - 24.dp).coerceAtLeast(0.dp), y = (-26).dp)
+                    .onSizeChanged { previewWidth = with(density) { it.width.toDp() } }
+                    .offset(
+                        x = ((width * previewFraction) - previewWidth / 2)
+                            .coerceIn(0.dp, (width - previewWidth).coerceAtLeast(0.dp)),
+                        y = (-26).dp,
+                    )
                     .background(Color(0xCC16161A), RoundedCornerShape(4.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {

@@ -577,6 +577,99 @@ class PlayerViewModelTest {
         assertEquals("local:primary/Movies/movie.mkv", viewModel.recent.value.single().key)
     }
 
+    @Test
+    fun `a replay is not undone by the end flag still set on the next poll`() {
+        var now = 0L
+        val controller = FakePlaybackController()
+        val focus = FakePlaybackAudioFocus()
+        val viewModel = PlayerViewModel(controller, audioFocus = focus, clock = { now })
+        controller.time = PlaybackTimeline(positionSeconds = 1440.0, durationSeconds = 1440.0, seekable = true)
+        play(viewModel, controller, video)
+        controller.status = PlaybackStatus.Ended
+        viewModel.refreshPlaybackState()
+        val abandonsAtEnd = focus.abandonCount
+        viewModel.replay()
+        now = 250
+        viewModel.refreshPlaybackState()
+        assertEquals(abandonsAtEnd, focus.abandonCount)
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Ready(video, "movie.mkv", true), viewModel.state.value)
+    }
+
+    @Test
+    fun `media-key pause is idempotent and play needs a visible player`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        play(viewModel, controller, video)
+        controller.pausedValues.clear()
+        viewModel.pause()
+        viewModel.pause()
+        assertEquals(listOf(true, true), controller.pausedValues)
+        controller.status = PlaybackStatus.Paused
+        viewModel.refreshPlaybackState()
+        viewModel.play()
+        assertEquals(listOf(true, true), controller.pausedValues)
+        val token = viewModel.bindHost()
+        viewModel.startHost(token)
+        viewModel.play()
+        assertEquals(false, controller.pausedValues.last())
+    }
+
+    @Test
+    fun `the opening chapter is offered while it plays and skipping seeks to its end`() {
+        val controller = FakePlaybackController()
+        controller.chapterList = listOf(MediaChapter("Prologue", 0.0), MediaChapter("Opening", 90.0), MediaChapter("Part A", 180.0))
+        controller.time = PlaybackTimeline(positionSeconds = 100.0, durationSeconds = 1440.0, seekable = true)
+        val viewModel = PlayerViewModel(controller)
+        play(viewModel, controller, video)
+        assertEquals(SkipTarget("오프닝 건너뛰기", 90.0, 180.0), viewModel.skipPrompt.value)
+        viewModel.skipOpening()
+        assertEquals(listOf(180.0), controller.seeks)
+        controller.time = controller.time.copy(positionSeconds = 120.0)
+        viewModel.refreshPlaybackState()
+        org.junit.Assert.assertNull(viewModel.skipPrompt.value)
+    }
+
+    @Test
+    fun `leaving the app shows the video as paused before the next poll`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        val token = viewModel.bindHost()
+        viewModel.startHost(token)
+        play(viewModel, controller, video)
+        viewModel.stopHost(token, changingConfigurations = false)
+        assertEquals(PlaybackState.Ready(video, "movie.mkv", false), viewModel.state.value)
+    }
+
+    @Test
+    fun `the video size is published once the decoder reports it and cleared for the next file`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        play(viewModel, controller, video)
+        org.junit.Assert.assertNull(viewModel.videoSize.value)
+        controller.properties["width"] = "1440"
+        controller.properties["height"] = "1080"
+        viewModel.refreshPlaybackState()
+        assertEquals(1440 to 1080, viewModel.videoSize.value)
+        // The next file's decoder has not reported a size yet; the old one must not carry over.
+        controller.properties.clear()
+        viewModel.openMedia(Uri.parse("content://media/external/video/media/9"), "b.mkv")
+        org.junit.Assert.assertNull(viewModel.videoSize.value)
+    }
+
+    @Test
+    fun `touch lock is released when the video ends`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        play(viewModel, controller, video)
+        viewModel.setTouchLocked(true)
+        assertEquals(true, viewModel.touchLocked.value)
+        controller.status = PlaybackStatus.Ended
+        viewModel.refreshPlaybackState()
+        assertEquals(false, viewModel.touchLocked.value)
+    }
+
     private fun play(viewModel: PlayerViewModel, controller: FakePlaybackController, uri: Uri, persistent: Boolean = false) {
         viewModel.openMedia(uri, "movie.mkv", persistent)
         idle()
@@ -595,7 +688,8 @@ class PlayerViewModelTest {
             events?.add("focus")
             return granted
         }
-        override fun abandonFocus() = Unit
+        var abandonCount = 0
+        override fun abandonFocus() { abandonCount += 1 }
         override fun onUserPaused() { userPauseCount += 1 }
     }
 
@@ -642,6 +736,12 @@ class PlayerViewModelTest {
         override fun timeline(): PlaybackTimeline = time
         override fun saveWatchLater(): Boolean { watchLaterSaves++; return true }
         override fun deleteWatchLater(): Boolean { watchLaterDeletes++; return true }
+        var chapterList = emptyList<MediaChapter>()
+        val properties = mutableMapOf<String, String>()
+        override fun property(name: String): String? = properties[name]
+        val seeks = mutableListOf<Double>()
+        override fun chapters(): List<MediaChapter> = chapterList
+        override fun seekTo(seconds: Double): Boolean { seeks += seconds; return true }
         val loadedUris = mutableListOf<Uri>()
         val pausedValues = mutableListOf<Boolean>()
         var status = PlaybackStatus.Loading

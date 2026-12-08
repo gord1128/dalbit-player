@@ -8,6 +8,7 @@ extern "C" {
 #include <atomic>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <cstdint>
 #include <mutex>
@@ -36,6 +37,15 @@ std::mutex state_mutex;
 int playback_phase = EMPTY;
 int64_t expected_entry_id = -1;
 int64_t active_entry_id = -1;
+// Observed properties for the buffering UI; the event thread writes them and
+// timeline polls read them without touching the mpv core.
+std::atomic<double> demuxer_cache_time{-1.0};
+std::atomic<bool> paused_for_cache{false};
+std::atomic<bool> seeking{false};
+#ifndef NDEBUG
+// Samples drop counters every few timeline polls; reset per file.
+unsigned stats_poll_count = 0;
+#endif
 
 #ifndef NDEBUG
 uint64_t boot_time_ns() {
@@ -55,11 +65,39 @@ void log_startup_probe(const char* event) {
 #endif
 }
 
+void reset_buffer_state() {
+    demuxer_cache_time = -1.0;
+    paused_for_cache = false;
+    seeking = false;
+}
+
+// A missing value or a format mismatch means "unknown" and clears the state.
+void record_property_change(const mpv_event_property* property) {
+    if (property == nullptr || property->name == nullptr) return;
+    if (std::strcmp(property->name, "demuxer-cache-time") == 0) {
+        const auto* value = property->format == MPV_FORMAT_DOUBLE
+            ? static_cast<const double*>(property->data) : nullptr;
+        demuxer_cache_time = value != nullptr && std::isfinite(*value) ? *value : -1.0;
+    } else if (std::strcmp(property->name, "paused-for-cache") == 0) {
+        const auto* value = property->format == MPV_FORMAT_FLAG
+            ? static_cast<const int*>(property->data) : nullptr;
+        paused_for_cache = value != nullptr && *value != 0;
+    } else if (std::strcmp(property->name, "seeking") == 0) {
+        const auto* value = property->format == MPV_FORMAT_FLAG
+            ? static_cast<const int*>(property->data) : nullptr;
+        seeking = value != nullptr && *value != 0;
+    }
+}
+
 void record_event(const mpv_event* event) {
     std::lock_guard<std::mutex> lock(state_mutex);
     switch (event->event_id) {
         case MPV_EVENT_START_FILE:
             active_entry_id = static_cast<mpv_event_start_file*>(event->data)->playlist_entry_id;
+            // A new file starts with no cache state; the old file's observed
+            // values must not describe it.
+            if (active_entry_id == expected_entry_id && expected_entry_id >= 0)
+                reset_buffer_state();
             break;
         case MPV_EVENT_FILE_LOADED:
             if (active_entry_id == expected_entry_id && expected_entry_id >= 0)
@@ -67,12 +105,20 @@ void record_event(const mpv_event* event) {
             break;
         case MPV_EVENT_END_FILE: {
             const auto* end = static_cast<mpv_event_end_file*>(event->data);
-            if (end->playlist_entry_id == expected_entry_id && expected_entry_id >= 0)
+            if (end->playlist_entry_id == expected_entry_id && expected_entry_id >= 0) {
                 playback_phase = end->reason == MPV_END_FILE_REASON_EOF ? ENDED : FAILED;
+                reset_buffer_state();
+            }
             break;
         }
         case MPV_EVENT_QUEUE_OVERFLOW:
             playback_phase = FAILED;
+            break;
+        case MPV_EVENT_PROPERTY_CHANGE:
+            // Property changes queued for a previous file arrive before its
+            // successor's START_FILE; ignore them so they cannot leak into it.
+            if (active_entry_id == expected_entry_id && expected_entry_id >= 0)
+                record_property_change(static_cast<const mpv_event_property*>(event->data));
             break;
         default:
             break;
@@ -90,7 +136,9 @@ void log_event(const mpv_event* event) {
             break;
         case MPV_EVENT_FILE_LOADED:
             log_startup_probe("event=file-loaded");
+#ifndef NDEBUG
             __android_log_print(ANDROID_LOG_INFO, "DalbitMpv", "event=file-loaded");
+#endif
             break;
         case MPV_EVENT_PLAYBACK_RESTART:
             log_startup_probe("event=playback-restart");
@@ -101,12 +149,16 @@ void log_event(const mpv_event* event) {
         case MPV_EVENT_AUDIO_RECONFIG:
             log_startup_probe("event=audio-reconfig");
             break;
-        case MPV_EVENT_END_FILE: {
-            const auto* end = static_cast<mpv_event_end_file*>(event->data);
+        case MPV_EVENT_END_FILE:
             log_startup_probe("event=end-file");
-            __android_log_print(ANDROID_LOG_INFO, "DalbitMpv", "event=end-file reason=%d error=%d", end->reason, end->error);
+#ifndef NDEBUG
+            {
+                const auto* end = static_cast<mpv_event_end_file*>(event->data);
+                __android_log_print(ANDROID_LOG_INFO, "DalbitMpv", "event=end-file reason=%d error=%d", end->reason, end->error);
+            }
+#endif
             break;
-        }
+#ifndef NDEBUG
         case MPV_EVENT_LOG_MESSAGE: {
             const auto* message = static_cast<mpv_event_log_message*>(event->data);
             if (message->text && std::strstr(message->text, "underrun"))
@@ -114,6 +166,7 @@ void log_event(const mpv_event* event) {
             __android_log_print(ANDROID_LOG_INFO, "DalbitMpv", "%s: %s", message->prefix, message->text);
             break;
         }
+#endif
         default:
             break;
     }
@@ -156,6 +209,10 @@ void destroy(JNIEnv* env) {
     playback_phase = EMPTY;
     expected_entry_id = -1;
     active_entry_id = -1;
+    reset_buffer_state();
+#ifndef NDEBUG
+    stats_poll_count = 0;
+#endif
 }
 
 bool detach_surface(JNIEnv* env) {
@@ -256,7 +313,10 @@ Java_app_dalbit_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject)
         destroy(env);
         return JNI_FALSE;
     }
+#ifndef NDEBUG
+    // Release builds keep quiet: log messages can carry stream URLs with tokens.
     mpv_request_log_messages(mpv, "v");
+#endif
     if (attached_surface != nullptr) {
         int64_t wid = reinterpret_cast<intptr_t>(attached_surface);
         if (mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid) < 0) {
@@ -269,6 +329,11 @@ Java_app_dalbit_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject)
         destroy(env);
         return JNI_FALSE;
     }
+    // Buffering state for the UI; the event thread stores it so timeline polls
+    // never ask the core for these three properties.
+    mpv_observe_property(mpv, 1, "paused-for-cache", MPV_FORMAT_FLAG);
+    mpv_observe_property(mpv, 2, "seeking", MPV_FORMAT_FLAG);
+    mpv_observe_property(mpv, 3, "demuxer-cache-time", MPV_FORMAT_DOUBLE);
     mpv_request_event(mpv, MPV_EVENT_PLAYBACK_RESTART, 1);
     mpv_request_event(mpv, MPV_EVENT_VIDEO_RECONFIG, 1);
     mpv_request_event(mpv, MPV_EVENT_AUDIO_RECONFIG, 1);
@@ -289,6 +354,11 @@ Java_app_dalbit_player_playback_NativeMpv_nativeLoad(JNIEnv* env, jobject, jstri
     // Queued events cannot publish readiness before we know this request's ID.
     std::lock_guard<std::mutex> state_lock(state_mutex);
     log_startup_probe("loadfile-submit");
+    // The previous file's cache state must not describe the new one.
+    reset_buffer_state();
+#ifndef NDEBUG
+    stats_poll_count = 0;
+#endif
     mpv_node response{};
     const int result = mpv_command_ret(mpv, command, &response);
     expected_entry_id = -1;
@@ -356,8 +426,9 @@ Java_app_dalbit_player_playback_NativeMpv_nativeSetPaused(JNIEnv*, jobject, jboo
 extern "C" JNIEXPORT jdoubleArray JNICALL
 Java_app_dalbit_player_playback_NativeMpv_nativeTimeline(JNIEnv* env, jobject) {
     std::lock_guard<std::mutex> lock(mpv_mutex);
-    // Unknown duration is distinct from a zero-length media file.
-    jdouble values[] = {0.0, -1.0, 0.0};
+    // Unknown duration is distinct from a zero-length media file. The trailing
+    // three values come from observed properties, never from the core.
+    jdouble values[] = {0.0, -1.0, 0.0, -1.0, 0.0, 0.0};
     int phase;
     {
         std::lock_guard<std::mutex> state_lock(state_mutex);
@@ -377,7 +448,6 @@ Java_app_dalbit_player_playback_NativeMpv_nativeTimeline(JNIEnv* env, jobject) {
         // Sample drop counters every five timeline polls in the first 3s of media time.
         // Keep full render-pass dumps on the slower cadence to limit debug logging.
         // An unavailable counter stays -1 and must not be reported as zero.
-        static unsigned stats_poll_count = 0;
         const unsigned sample = ++stats_poll_count;
         const bool startup_sample = values[0] < 3.0 && sample % 5 == 0;
         const bool regular_sample = values[0] >= 3.0 && sample % 40 == 0;
@@ -393,9 +463,12 @@ Java_app_dalbit_player_playback_NativeMpv_nativeTimeline(JNIEnv* env, jobject) {
             if (regular_sample) log_render_passes();
         }
 #endif
+        values[3] = demuxer_cache_time;
+        values[4] = paused_for_cache ? 1.0 : 0.0;
+        values[5] = seeking ? 1.0 : 0.0;
     }
-    jdoubleArray result = env->NewDoubleArray(3);
-    if (result != nullptr) env->SetDoubleArrayRegion(result, 0, 3, values);
+    jdoubleArray result = env->NewDoubleArray(6);
+    if (result != nullptr) env->SetDoubleArrayRegion(result, 0, 6, values);
     return result;
 }
 
@@ -628,6 +701,38 @@ Java_app_dalbit_player_playback_NativeMpv_nativeTracks(JNIEnv* env, jobject) {
             ",\"selected\":" + (flag_member(track, "selected") ? "true" : "false") +
             ",\"external\":" + (flag_member(track, "external") ? "true" : "false") +
             ",\"externalFilename\":" + json_string(string_member(track, "external-filename")) + "}";
+    }
+    json += ']';
+    // ByteArray uses real UTF-8; NewStringUTF would corrupt supplementary Unicode.
+    if (json.size() > static_cast<size_t>(INT32_MAX)) return nullptr;
+    auto result = env->NewByteArray(static_cast<jsize>(json.size()));
+    if (result) env->SetByteArrayRegion(result, 0, static_cast<jsize>(json.size()),
+        reinterpret_cast<const jbyte*>(json.data()));
+    return result;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_dalbit_player_playback_NativeMpv_nativeChapters(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lock(mpv_mutex);
+    if (!initialized()) return nullptr;
+    OwnedNode chapters;
+    if (mpv_get_property(mpv, "chapter-list", MPV_FORMAT_NODE, &chapters.value) < 0 ||
+        chapters.value.format != MPV_FORMAT_NODE_ARRAY || !chapters.value.u.list ||
+        !chapters.value.u.list->values) return nullptr;
+    std::string json = "[";
+    bool first = true;
+    for (int i = 0; i < chapters.value.u.list->num; ++i) {
+        const auto& chapter = chapters.value.u.list->values[i];
+        const auto* time = member(chapter, "time");
+        if (!time || time->format != MPV_FORMAT_DOUBLE || !std::isfinite(time->u.double_))
+            continue;
+        if (!first) json += ',';
+        first = false;
+        char seconds[32];
+        // Fixed three decimals keep the JSON locale-independent.
+        std::snprintf(seconds, sizeof(seconds), "%.3f", time->u.double_);
+        json += "{\"title\":" + json_string(string_member(chapter, "title")) +
+            ",\"time\":" + seconds + "}";
     }
     json += ']';
     // ByteArray uses real UTF-8; NewStringUTF would corrupt supplementary Unicode.

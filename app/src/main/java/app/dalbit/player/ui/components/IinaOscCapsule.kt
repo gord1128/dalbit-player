@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
 import app.dalbit.player.playback.PlaybackTimeline
 import app.dalbit.player.playback.VideoFit
 
@@ -70,11 +71,13 @@ fun IinaOscCapsule(
     hasNext: Boolean = false,
     onPrevious: () -> Unit = {},
     onNext: () -> Unit = {},
+    onSkipForward: () -> Unit = {},
+    onLock: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val capsuleShape = RoundedCornerShape(28.dp)
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .widthIn(max = 580.dp)
             .fillMaxWidth()
@@ -84,75 +87,51 @@ fun IinaOscCapsule(
             .border(width = 1.dp, color = Color(0x24FFFFFF), shape = capsuleShape)
             // Keep taps on the capsule from reaching the gesture overlay behind it.
             .pointerInput(Unit) { detectTapGestures { } }
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
+        // Four chips and five transport buttons overflow a 360 dp window, so the extra chips get their own row.
+        val narrow = maxWidth < 420.dp
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Tier 1: Main Controls
+            // Tier 1: main controls; compact enough for a 360 dp portrait window.
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left: Aspect ratio & Subtitles
+                // Left: aspect ratio, subtitles, the fixed opening jump and the touch lock.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0x26FFFFFF))
-                            .clickable(onClick = onCycleFit)
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = fitLabel,
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (subtitlesEnabled) Color(0x4DFFFFFF) else Color(0x1AFFFFFF))
-                            .clickable(onClick = onToggleSubtitles)
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "CC",
-                            color = if (subtitlesEnabled) Color.White else Color.Gray,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    OscChip(label = fitLabel, onClick = onCycleFit)
+                    OscChip(
+                        label = "CC",
+                        onClick = onToggleSubtitles,
+                        background = if (subtitlesEnabled) Color(0x4DFFFFFF) else Color(0x1AFFFFFF),
+                        textColor = if (subtitlesEnabled) Color.White else Color.Gray,
+                        bold = true,
+                    )
+                    if (!narrow) {
+                        OscChip(label = "+85초", onClick = onSkipForward)
+                        OscChip(label = "잠금", onClick = onLock)
                     }
                 }
 
-                // Center: Previous episode, rewind 10s, 44dp White Play button, forward 10s, next episode
+                // Center: previous episode, rewind 10s, 40dp white play button, forward 10s, next episode
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
                 ) {
                     EpisodeButton(label = "⏮", enabled = hasPrevious, onClick = onPrevious)
 
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable { onSeekRelative(-10.0) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("◀ 10", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+                    SeekStep(label = "◀ 10", onClick = { onSeekRelative(-10.0) })
 
-                    // 44dp High-Contrast White Play/Pause Circle
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(40.dp)
                             .shadow(4.dp, CircleShape)
                             .clip(CircleShape)
                             .background(Color.White)
@@ -162,38 +141,28 @@ fun IinaOscCapsule(
                         Text(
                             text = if (playing) "❚❚" else "▶",
                             color = Color(0xFF16161A),
-                            fontSize = 18.sp,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Black
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable { onSeekRelative(10.0) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("10 ▶", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+                    SeekStep(label = "10 ▶", onClick = { onSeekRelative(10.0) })
 
                     EpisodeButton(label = "⏭", enabled = hasNext, onClick = onNext)
                 }
 
                 // Right: Inspector toggle button
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0x26FFFFFF))
-                        .clickable(onClick = onOpenInspector)
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                OscChip(label = "☰", onClick = onOpenInspector, fontSize = 12.sp)
+            }
+
+            if (narrow) {
+                // Secondary row above the timeline: the chips that did not fit beside the transport controls.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                 ) {
-                    Text(
-                        text = "☰",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    OscChip(label = "+85초", onClick = onSkipForward)
+                    OscChip(label = "잠금", onClick = onLock)
                 }
             }
 
@@ -212,10 +181,15 @@ fun IinaOscCapsule(
                 )
 
                 val dur = timeline.durationSeconds ?: 0.0
+                val bufferPercent = if (dur > 0.0) {
+                    ((timeline.bufferedSeconds ?: 0.0) / dur).toFloat().coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
                 PrecisionScrubber(
                     positionSeconds = timeline.positionSeconds,
                     durationSeconds = dur,
-                    bufferPercent = 0f,
+                    bufferPercent = bufferPercent,
                     onSeek = onSeekTo,
                     onDragging = onDragging,
                     modifier = Modifier.weight(1f)
@@ -240,7 +214,7 @@ fun IinaOscCapsule(
 private fun EpisodeButton(label: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .size(24.dp)
             .clip(CircleShape)
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center
@@ -250,6 +224,54 @@ private fun EpisodeButton(label: String, enabled: Boolean, onClick: () -> Unit) 
             color = if (enabled) Color.White else Color(0x3DFFFFFF),
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+/** Small rounded capsule button, kept tiny so four of them fit beside the transport row. */
+@Composable
+private fun OscChip(
+    label: String,
+    onClick: () -> Unit,
+    background: Color = Color(0x26FFFFFF),
+    textColor: Color = Color.White,
+    bold: Boolean = false,
+    fontSize: TextUnit = 10.sp,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = fontSize,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
+
+/** Circular ±10 s jump used on either side of the play button. */
+@Composable
+private fun SeekStep(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .widthIn(min = 34.dp)
+            .height(28.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

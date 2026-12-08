@@ -52,6 +52,8 @@ internal class LibMpvPlaybackController(
 
     override fun property(name: String): String? = if (initialized) native.property(name) else null
 
+    override fun chapters(): List<MediaChapter> = if (initialized) native.chapters() else emptyList()
+
     override fun attachSurface(surface: Surface) {
         surfaceAttached = native.attachSurface(surface)
         surfaceStatus = if (surfaceAttached) SurfaceStatus.Waiting else SurfaceStatus.Failed
