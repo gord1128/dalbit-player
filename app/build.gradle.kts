@@ -3,15 +3,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val nativeBuildRoot = rootProject.file(providers.gradleProperty("velaNativeBuildRoot").getOrElse(".native-build"))
+val nativeBuildRoot = rootProject.file(providers.gradleProperty("dalbitNativeBuildRoot").getOrElse(".native-build"))
 
 android {
-    namespace = "app.vela.player"
+    namespace = "app.dalbit.player"
     compileSdk = 37
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "app.vela.player"
+        applicationId = "app.dalbit.player"
         minSdk = 31
         targetSdk = 37
         versionCode = 1
@@ -25,7 +25,7 @@ android {
 
         externalNativeBuild {
             cmake {
-                arguments += "-DVELA_MPV_ROOT=${nativeBuildRoot}/mpv-android/buildscripts/prefix/arm64"
+                arguments += "-DDALBIT_MPV_ROOT=${nativeBuildRoot}/mpv-android/buildscripts/prefix/arm64"
             }
         }
     }
@@ -63,7 +63,7 @@ android {
 }
 
 layout.buildDirectory.set(
-    file(providers.gradleProperty("velaBuildDir").getOrElse("build")),
+    file(providers.gradleProperty("dalbitBuildDir").getOrElse("build")),
 )
 
 dependencies {

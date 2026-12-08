@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- crescent moon -->
+    <path android:pathData="M51.40,31.04 A25,25 0 1,0 73.58,64.31 A20,20 0 1,1 51.40,31.04 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="30" android:startY="35" android:endX="70" android:endY="80"
+                android:startColor="#FFFFF3CC" android:endColor="#FFFFD883" />
+        </aapt:attr>
+    </path>
+    <!-- play button in the moon's shadow -->
+    <path android:fillColor="#FFFFF6DC" android:pathData="M52.5,45.5 L52.5,60.5 Q52.5,62.2 54,61.4 L65,54.4 Q66.4,53.5 65,52.6 L54,45.6 Q52.5,44.8 52.5,46.5 Z" />
+    <!-- sparkles -->
+    <path android:fillColor="#FFFFE7A3" android:pathData="M76.5,30.0 Q77.49,34.51 82.0,35.5 Q77.49,36.49 76.5,41.0 Q75.51,36.49 71.0,35.5 Q75.51,34.51 76.5,30.0 Z" />
+    <path android:fillColor="#B3FFE7A3" android:pathData="M80,60 Q80.54,62.46 83,63 Q80.54,63.54 80,66 Q79.46,63.54 77,63 Q79.46,62.46 80,60 Z" />
+</vector>

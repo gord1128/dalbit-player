@@ -1,0 +1,226 @@
+package app.dalbit.player
+
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import app.dalbit.player.net.SmbPlaybackManager
+import app.dalbit.player.playback.ShaderManager
+import app.dalbit.player.playback.LibMpvPlaybackController
+import app.dalbit.player.playback.AudioFocusManager
+import app.dalbit.player.playback.BecomingNoisyReceiver
+import app.dalbit.player.playback.NativeMpv
+import app.dalbit.player.playback.PlaybackLibrary
+import app.dalbit.player.playback.PlaybackState
+import app.dalbit.player.playback.PlayerViewModel
+import app.dalbit.player.subtitles.LocalSidecars
+import app.dalbit.player.ui.DalbitApp
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private lateinit var viewModel: PlayerViewModel
+    private var hostToken = 0L
+    private var becomingNoisyReceiverRegistered = false
+    private val becomingNoisyReceiver by lazy {
+        BecomingNoisyReceiver(viewModel::pauseForBecomingNoisy)
+    }
+    private val stateHandler = Handler(Looper.getMainLooper())
+    private val refreshPlaybackState = object : Runnable {
+        override fun run() {
+            viewModel.refreshPlaybackState()
+            stateHandler.postDelayed(this, 250)
+        }
+    }
+
+    override fun onStart() {
+        viewModel.startHost(hostToken)
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            becomingNoisyReceiver,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        becomingNoisyReceiverRegistered = true
+        stateHandler.post(refreshPlaybackState)
+    }
+
+    override fun onStop() {
+        stateHandler.removeCallbacks(refreshPlaybackState)
+        if (becomingNoisyReceiverRegistered) {
+            unregisterReceiver(becomingNoisyReceiver)
+            becomingNoisyReceiverRegistered = false
+        }
+        viewModel.stopHost(hostToken, isChangingConfigurations)
+        super.onStop()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        NativeMpv.configure(applicationContext)
+        viewModel = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass == PlayerViewModel::class.java)
+                @Suppress("UNCHECKED_CAST")
+                val appContext = applicationContext
+                val controller = LibMpvPlaybackController()
+                val audioFocus = AudioFocusManager(appContext, controller)
+                val smb = SmbPlaybackManager(appContext)
+                val shaders = ShaderManager(appContext, NativeMpv)
+                val sidecars = LocalSidecars(appContext, NativeMpv.fontsDirectory(appContext))
+                return PlayerViewModel(
+                    controller,
+                    prepareSmb = smb::prepareSmbStream,
+                    closeSmb = smb::close,
+                    applyShader = { preset, deband -> shaders.applyShader(preset, deband) },
+                    audioFocus = audioFocus,
+                    prepareSidecars = sidecars::prepare,
+                    importSubtitle = sidecars::import,
+                    reencodeSubtitle = sidecars::reencode,
+                    library = PlaybackLibrary(appContext),
+                ) as T
+            }
+        })[PlayerViewModel::class.java]
+        hostToken = viewModel.bindHost()
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.state.collect { state ->
+                    val isPlaying = (state as? PlaybackState.Ready)?.isPlaying == true
+                    if (isPlaying) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+            }
+        }
+
+        val openDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let(::openMedia)
+        }
+        // Subtitle MIME types are unreliable on Android (.smi/.ass are often octet-stream).
+        val openSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            // Kept so the picked subtitle can be reloaded the next time this video opens.
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // Some providers grant only temporary access; the file still loads now.
+            }
+            viewModel.loadSubtitleFile(uri)
+        }
+        val openSubtitleFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            if (tree != null) {
+                contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                viewModel.rescanSidecars()
+            }
+        }
+
+        setContent {
+            DalbitApp(
+                viewModel = viewModel,
+                onOpenVideo = { openDocument.launch(arrayOf("video/*")) },
+                onOpenSubtitle = { openSubtitle.launch(arrayOf("*/*")) },
+                onAllowSubtitleFolder = { openSubtitleFolder.launch(null) },
+                onSurfaceCreated = { surface ->
+                    viewModel.attachSurface(hostToken, surface)
+                },
+                onSurfaceDestroyed = { viewModel.detachSurface(hostToken) },
+                onSurfaceResized = { width, height ->
+                    viewModel.resizeSurface(hostToken, width, height)
+                },
+                onToggleFullscreen = ::toggleFullscreen,
+                onBrightnessChange = ::setScreenBrightness,
+                onVolumeRelative = ::adjustVolume,
+            )
+        }
+
+        if (viewModel.state.value == PlaybackState.Empty) intent?.data?.let(::openMedia)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.let(::openMedia)
+    }
+
+    private fun toggleFullscreen() {
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        val isFullscreen = (window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0
+        if (isFullscreen) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            insetsController.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+            insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    private fun setScreenBrightness(brightness: Float) {
+        val lp = window.attributes
+        lp.screenBrightness = brightness.coerceIn(0.01f, 1f)
+        window.attributes = lp
+    }
+
+    private fun adjustVolume(delta: Float) {
+        val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val direction = if (delta > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+    }
+
+    private fun openMedia(uri: Uri) {
+        if (uri.scheme == "content") {
+            val readPermission = Intent.FLAG_GRANT_READ_URI_PERMISSION
+            if (contentResolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission }) {
+                try {
+                    contentResolver.takePersistableUriPermission(uri, readPermission)
+                } catch (_: SecurityException) {
+                    // Some document providers intentionally do not offer persistable access.
+                }
+            }
+        }
+        viewModel.openMedia(uri, displayNameFor(uri))
+    }
+
+    private fun displayNameFor(uri: Uri): String {
+        if (uri.scheme == "smb" || uri.scheme == "http" || uri.scheme == "https") {
+            return uri.lastPathSegment ?: uri.toString()
+        }
+        return runCatching {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameColumn >= 0 && cursor.moveToFirst()) cursor.getString(nameColumn) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment ?: "선택한 영상"
+    }
+
+    override fun onDestroy() {
+        viewModel.retireHost(hostToken)
+        super.onDestroy()
+    }
+}

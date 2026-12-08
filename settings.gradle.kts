@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Vela"
+rootProject.name = "Dalbit"
 include(":app")
