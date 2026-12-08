@@ -66,6 +66,10 @@ fun IinaOscCapsule(
     subtitlesEnabled: Boolean = true,
     onToggleSubtitles: () -> Unit = {},
     onOpenInspector: () -> Unit = {},
+    hasPrevious: Boolean = false,
+    hasNext: Boolean = false,
+    onPrevious: () -> Unit = {},
+    onNext: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val capsuleShape = RoundedCornerShape(28.dp)
@@ -80,7 +84,7 @@ fun IinaOscCapsule(
             .border(width = 1.dp, color = Color(0x24FFFFFF), shape = capsuleShape)
             // Keep taps on the capsule from reaching the gesture overlay behind it.
             .pointerInput(Unit) { detectTapGestures { } }
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -95,14 +99,14 @@ fun IinaOscCapsule(
                 // Left: Aspect ratio & Subtitles
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color(0x26FFFFFF))
                             .clickable(onClick = onCycleFit)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = fitLabel,
@@ -117,7 +121,7 @@ fun IinaOscCapsule(
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (subtitlesEnabled) Color(0x4DFFFFFF) else Color(0x1AFFFFFF))
                             .clickable(onClick = onToggleSubtitles)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = "CC",
@@ -128,11 +132,13 @@ fun IinaOscCapsule(
                     }
                 }
 
-                // Center: Rewind 10s, 44dp White Play button, Forward 10s
+                // Center: Previous episode, rewind 10s, 44dp White Play button, forward 10s, next episode
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    EpisodeButton(label = "⏮", enabled = hasPrevious, onClick = onPrevious)
+
                     Box(
                         modifier = Modifier
                             .size(32.dp)
@@ -170,6 +176,8 @@ fun IinaOscCapsule(
                     ) {
                         Text("10 ▶", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
+
+                    EpisodeButton(label = "⏭", enabled = hasNext, onClick = onNext)
                 }
 
                 // Right: Inspector toggle button
@@ -178,7 +186,7 @@ fun IinaOscCapsule(
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color(0x26FFFFFF))
                         .clickable(onClick = onOpenInspector)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = "☰",
@@ -224,5 +232,24 @@ fun IinaOscCapsule(
                 )
             }
         }
+    }
+}
+
+/** Previous/next episode; dimmed and inert when there is no neighbour. */
+@Composable
+private fun EpisodeButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (enabled) Color.White else Color(0x3DFFFFFF),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }

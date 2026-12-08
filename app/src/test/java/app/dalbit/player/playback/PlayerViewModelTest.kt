@@ -15,8 +15,9 @@ class PlayerViewModelTest {
         val controller = FakePlaybackController()
         val source = Uri.parse("smb://nas/Storage/movie.mkv")
         val proxy = Uri.parse("http://127.0.0.1:8920/stream?path=movie.mkv")
-        val subtitle = java.io.File("/cache/movie.smi")
-        val viewModel = PlayerViewModel(controller, prepareSmb = {
+        val subtitle = app.dalbit.player.subtitles.SidecarFile(
+            java.io.File("/cache/movie.smi"), "smb://nas/Storage/movie.smi", Uri.parse("smb://nas/Storage/movie.smi"))
+        val viewModel = PlayerViewModel(controller, prepareSmb = { _, _ ->
             app.dalbit.player.net.SmbStreamResult(proxy, listOf(subtitle))
         })
         viewModel.openMedia(source, "movie.mkv")
@@ -34,11 +35,39 @@ class PlayerViewModelTest {
     @Test
     fun `SMB preparation failure does not leave the screen loading or reach native playback`() {
         val controller = FakePlaybackController()
-        val viewModel = PlayerViewModel(controller, prepareSmb = { throw java.io.IOException("auth") })
+        val viewModel = PlayerViewModel(controller, prepareSmb = { _, _ -> throw java.io.IOException("auth") })
         viewModel.openMedia(Uri.parse("smb://nas/Storage/movie.mkv"), "movie.mkv")
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         org.junit.Assert.assertTrue(viewModel.state.value is PlaybackState.Failed)
         assertEquals(emptyList<Uri>(), controller.loadedUris)
+    }
+
+    @Test
+    fun `a missing NAS setup is explained on the failure screen`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller, prepareSmb = { _, _ ->
+            throw app.dalbit.player.net.SmbSetupException("NAS 비밀번호가 없습니다")
+        })
+        val uri = Uri.parse("smb://nas/Storage/movie.mkv")
+        viewModel.openMedia(uri, "movie.mkv")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(PlaybackState.Failed(uri, "movie.mkv", "NAS 비밀번호가 없습니다"), viewModel.state.value)
+    }
+
+    @Test
+    fun `episode navigation finds the current video by name when the folder lists other URIs`() {
+        val controller = FakePlaybackController()
+        val folder = listOf("ep01.mkv", "ep02.mkv", "ep03.mkv").map {
+            Episode(Uri.parse("content://tree/doc/$it"), it)
+        }
+        val viewModel = PlayerViewModel(controller, listEpisodes = { _, _ -> folder })
+        viewModel.openMedia(Uri.parse("content://media/external/video/media/2"), "ep02.mkv")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(EpisodeNav(folder[0], folder[2]), viewModel.episodes.value)
+        viewModel.playNext()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(folder[2].uri, controller.loadedUris.last())
+        assertEquals(EpisodeNav(folder[1], null), viewModel.episodes.value)
     }
 
     @Test

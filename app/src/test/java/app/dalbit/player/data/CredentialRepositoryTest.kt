@@ -1,7 +1,11 @@
 package app.dalbit.player.data
 
 import android.content.Context
+import android.util.Base64
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,30 +17,62 @@ import org.robolectric.annotation.Config
 @Config(sdk = [31])
 class CredentialRepositoryTest {
 
+    private val secretKey: SecretKey =
+        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    private fun repository(context: Context) =
+        EncryptedCredentialRepository(context, secretKey = { secretKey })
+
     @Test
-    fun `migrates plaintext legacy password and clears legacy storage`() {
+    fun `round trips non-ascii password`() {
         val app = RuntimeEnvironment.getApplication()
-        val legacyPrefs = app.getSharedPreferences("smb_auth", Context.MODE_PRIVATE)
-        legacyPrefs.edit().putString("password", "secret123").commit()
+        val repo = repository(app)
+        val password = "비밀번호😀🔐".toCharArray()
 
-        val repo = EncryptedCredentialRepository(app)
-        val retrieved = repo.getPassword("smb_default")
+        repo.savePassword("nas", password)
 
-        assertArrayEquals("secret123".toCharArray(), retrieved)
-        assertNull(legacyPrefs.getString("password", null))
+        assertArrayEquals(password, repo.getPassword("nas"))
     }
 
     @Test
-    fun `saves and retrieves encrypted password cleanly`() {
+    fun `stored preference values contain no plaintext`() {
         val app = RuntimeEnvironment.getApplication()
-        val repo = EncryptedCredentialRepository(app)
+        val repo = repository(app)
+        repo.savePassword("nas", "한글비번".toCharArray())
 
-        repo.savePassword("nas_user", "myP@ssw0rd!".toCharArray())
-        val retrieved = repo.getPassword("nas_user")
+        val prefs = app.getSharedPreferences("dalbit_secure_credentials", Context.MODE_PRIVATE)
+        prefs.all.values.forEach { value ->
+            assertFalse(value.toString().contains("한글비번"))
+        }
+    }
 
-        assertArrayEquals("myP@ssw0rd!".toCharArray(), retrieved)
+    @Test
+    fun `corrupted stored values return null`() {
+        val app = RuntimeEnvironment.getApplication()
+        val repo = repository(app)
+        val prefs = app.getSharedPreferences("dalbit_secure_credentials", Context.MODE_PRIVATE)
 
-        repo.removePassword("nas_user")
-        assertNull(repo.getPassword("nas_user"))
+        repo.savePassword("truncated", "password".toCharArray())
+        val encoded = prefs.getString("cred_truncated", null)!!
+        prefs.edit().putString("cred_truncated", encoded.dropLast(8)).apply()
+
+        val oversizeIv = ByteArray(1 + 255).also { it[0] = 0xFF.toByte() }
+        prefs.edit()
+            .putString("cred_oversize_iv", Base64.encodeToString(oversizeIv, Base64.NO_WRAP))
+            .apply()
+
+        assertNull(repo.getPassword("truncated"))
+        assertNull(repo.getPassword("oversize_iv"))
+    }
+
+    @Test
+    fun `remove drops the stored password`() {
+        val app = RuntimeEnvironment.getApplication()
+        val repo = repository(app)
+        repo.savePassword("nas", "secret".toCharArray())
+
+        repo.removePassword("nas")
+
+        assertNull(repo.getPassword("nas"))
     }
 }

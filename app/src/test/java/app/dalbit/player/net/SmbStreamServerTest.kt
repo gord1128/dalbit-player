@@ -1,276 +1,438 @@
 package app.dalbit.player.net
 
+import com.hierynomus.mserref.NtStatus
+import com.hierynomus.mssmb2.SMB2MessageCommandCode
+import com.hierynomus.mssmb2.SMBApiException
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.Socket
+import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 class SmbStreamServerTest {
 
-    private val testFileBytes = ByteArray(1000) { it.toByte() }
+    private val token = "0123456789abcdef0123456789abcdef"
+    private val host = "nas"
+    private val smbPort = 445
+    private val share = "Storage"
 
-    private val mockSmbClient = object : SmbDataSource {
-        override fun getFileSize(path: String): Long = testFileBytes.size.toLong()
+    private val movieBytes = ByteArray(1000) { it.toByte() }
 
-        override fun readRange(path: String, start: Long, length: Long): ByteArray {
-            val s = start.toInt().coerceIn(0, testFileBytes.size)
-            val len = length.toInt().coerceIn(0, testFileBytes.size - s)
-            return testFileBytes.copyOfRange(s, s + len)
+    private class FakeReader(
+        private val bytes: ByteArray,
+        private val maxChunk: Int,
+        private val onClose: () -> Unit
+    ) : SmbReader {
+        override val size: Long = bytes.size.toLong()
+
+        override fun read(offset: Long, buffer: ByteArray, length: Int): Int {
+            if (offset >= bytes.size) return -1
+            val count = minOf(length, bytes.size - offset.toInt(), maxChunk)
+            if (count <= 0) return -1
+            System.arraycopy(bytes, offset.toInt(), buffer, 0, count)
+            return count
         }
 
-        override fun listSiblingFiles(path: String): List<String> {
-            return listOf(
-                "Detective.Conan. MV-04.mkv",
-                "Detective.Conan. MV-04.smi",
-                "Detective.Conan. MV-04.srt"
-            )
+        override fun close() {
+            onClose()
         }
-
-        override fun readFile(path: String): ByteArray = testFileBytes
     }
 
-    private data class HttpResponse(
-        val statusCode: Int,
+    private class FakeDataSource(
+        private val files: Map<String, ByteArray>,
+        private val maxChunk: Int = Int.MAX_VALUE,
+        private val sizeError: Exception? = null,
+        private val openError: Exception? = null
+    ) : SmbDataSource {
+
+        val requestedPaths = CopyOnWriteArrayList<String>()
+        val opened = AtomicInteger()
+        val closed = AtomicInteger()
+        val sizeCalls = AtomicInteger()
+
+        override fun getFileSize(path: String): Long {
+            sizeCalls.incrementAndGet()
+            sizeError?.let { throw it }
+            requestedPaths.add(path)
+            return bytesFor(path).size.toLong()
+        }
+
+        override fun readRange(path: String, start: Long, length: Long): ByteArray {
+            val bytes = bytesFor(path)
+            val from = start.toInt().coerceIn(0, bytes.size)
+            val count = length.toInt().coerceAtMost(bytes.size - from)
+            return bytes.copyOfRange(from, from + count)
+        }
+
+        override fun list(directory: String): List<SmbEntry> = emptyList()
+
+        override fun readFile(path: String, limit: Long): ByteArray = bytesFor(path)
+
+        override fun openReader(path: String): SmbReader {
+            opened.incrementAndGet()
+            openError?.let { throw it }
+            requestedPaths.add(path)
+            return FakeReader(bytesFor(path), maxChunk) { closed.incrementAndGet() }
+        }
+
+        override fun close() {}
+
+        private fun bytesFor(path: String): ByteArray {
+            return files[path] ?: throw SMBApiException(
+                NtStatus.STATUS_OBJECT_NAME_NOT_FOUND.value,
+                SMB2MessageCommandCode.SMB2_READ,
+                RuntimeException("missing $path")
+            )
+        }
+    }
+
+    private data class Response(
+        val status: Int,
         val headers: Map<String, String>,
-        val bodyStream: InputStream
+        val body: ByteArray
     )
 
-    private fun readResponse(input: InputStream): HttpResponse {
+    private fun newServer(dataSource: SmbDataSource, listenPort: Int = 0): SmbStreamServer {
+        val server = SmbStreamServer(dataSource, host, smbPort, share, token, listenPort)
+        server.start()
+        return server
+    }
+
+    private fun pathFor(relativePath: String): String {
+        val segments = relativePath.split('/').filter { it.isNotEmpty() }
+        return "/$token/$host/$share/" + segments.joinToString("/")
+    }
+
+    private fun request(
+        server: SmbStreamServer,
+        method: String,
+        path: String,
+        range: String? = null
+    ): Response {
+        Socket("127.0.0.1", server.port).use { socket ->
+            socket.soTimeout = 5000
+            val builder = StringBuilder()
+            builder.append(method).append(' ').append(path).append(" HTTP/1.1\r\n")
+            builder.append("Host: 127.0.0.1\r\n")
+            if (range != null) builder.append("Range: ").append(range).append("\r\n")
+            builder.append("Connection: close\r\n\r\n")
+            socket.getOutputStream().apply {
+                write(builder.toString().toByteArray(Charsets.US_ASCII))
+                flush()
+            }
+
+            val input = socket.getInputStream()
+            val (status, headers) = readHeaders(input)
+            return Response(status, headers, readAll(input))
+        }
+    }
+
+    private fun readHeaders(input: InputStream): Pair<Int, Map<String, String>> {
         val headerBytes = ByteArrayOutputStream()
+        val pattern = byteArrayOf(13, 10, 13, 10)
         var match = 0
-        val crlf2 = byteArrayOf(13.toByte(), 10.toByte(), 13.toByte(), 10.toByte())
         while (true) {
             val b = input.read()
             if (b < 0) break
             headerBytes.write(b)
-            if (b.toByte() == crlf2[match]) {
+            if (b.toByte() == pattern[match]) {
                 match++
                 if (match == 4) break
             } else {
-                match = if (b.toByte() == crlf2[0]) 1 else 0
+                match = if (b.toByte() == pattern[0]) 1 else 0
             }
         }
-        val headerText = headerBytes.toString(Charsets.ISO_8859_1.name())
-        val lines = headerText.lines()
-        val statusLine = lines.firstOrNull() ?: ""
-        val statusCode = statusLine.split(" ").getOrNull(1)?.toIntOrNull() ?: -1
-        val headers = mutableMapOf<String, String>()
-        for (i in 1 until lines.size) {
-            val line = lines[i]
-            if (line.isBlank()) continue
+
+        val lines = headerBytes.toString(Charsets.ISO_8859_1.name()).split("\r\n")
+        val status = lines.firstOrNull()?.split(' ')?.getOrNull(1)?.toIntOrNull() ?: -1
+        val headers = HashMap<String, String>()
+        for (line in lines.drop(1)) {
             val colon = line.indexOf(':')
             if (colon > 0) {
-                val key = line.substring(0, colon).trim().lowercase()
-                val value = line.substring(colon + 1).trim()
-                headers[key] = value
+                headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
             }
         }
-        return HttpResponse(statusCode, headers, input)
+        return status to headers
     }
 
-    @Test
-    fun testRangeRequestReturnsCorrectBytesAndHeaders() {
-        val server = SmbStreamServer(mockSmbClient, port = 8920)
-        val response = server.handleRangeRequest("/test.mkv", start = 100, end = 199)
-
-        assertEquals(206, response.statusCode)
-        assertEquals(100, response.contentLength)
-        assertEquals("bytes 100-199/1000", response.contentRange)
-        assertEquals(100, response.data.size)
-        assertEquals(100.toByte(), response.data[0])
-        assertEquals(199.toByte(), response.data[99])
-    }
-
-    @Test
-    fun testStreamUrlGeneration() {
-        val server = SmbStreamServer(mockSmbClient, port = 8920)
-        val url = server.getStreamUrl("/anime/conan.mkv")
-        assertTrue(url.startsWith("http://127.0.0.1:8920/stream?path="))
-        assertTrue(url.contains("conan.mkv"))
-    }
-
-    @Test
-    fun testFindMatchingSubtitle() {
-        val server = SmbStreamServer(mockSmbClient, port = 8920)
-        val subtitles = server.findMatchingSubtitles("/anime/Detective.Conan. MV-04.mkv")
-        assertEquals(2, subtitles.size)
-        assertTrue(subtitles.contains("Detective.Conan. MV-04.smi"))
-        assertTrue(subtitles.contains("Detective.Conan. MV-04.srt"))
-    }
-
-    @Test
-    fun testStreamingLargeVirtualFileWithChunks() {
-        val threeGiB = 3L * 1024 * 1024 * 1024
-        val maxChunkLimit = 256 * 1024L
-
-        val largeDataSource = object : SmbDataSource {
-            override fun getFileSize(path: String): Long = threeGiB
-
-            override fun readRange(path: String, start: Long, length: Long): ByteArray {
-                require(length <= maxChunkLimit) {
-                    "Requested chunk exceeds 256KiB limit: length=" + length
-                }
-                val count = length.toInt()
-                return ByteArray(count) { ((start + it) % 256).toByte() }
-            }
-
-            override fun listSiblingFiles(path: String): List<String> = emptyList()
-            override fun readFile(path: String): ByteArray = error("Should not read 3GiB fully")
+    private fun readAll(input: InputStream): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
         }
+        return output.toByteArray()
+    }
 
-        val server = SmbStreamServer(largeDataSource, port = 0)
-        server.start()
+    private fun awaitTrue(timeoutMs: Long, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (condition()) return
+            Thread.sleep(20)
+        }
+        assertTrue("Condition was not met within $timeoutMs ms", condition())
+    }
+
+    @Test
+    fun headMatchesGetHeadersWithoutOpeningReader() {
+        val fake = FakeDataSource(mapOf("movie.mkv" to movieBytes))
+        val server = newServer(fake)
         try {
-            val port = server.port
-            Socket("127.0.0.1", port).use { socket ->
-                socket.soTimeout = 3000
-                val out = socket.getOutputStream()
-                val request = listOf(
-                    "GET /stream?path=large.mkv HTTP/1.1",
-                    "Host: 127.0.0.1",
-                    "Range: bytes=0-",
-                    "Connection: close",
-                    "",
-                    ""
-                ).joinToString("" + 13.toChar() + 10.toChar())
-                out.write(request.toByteArray(Charsets.UTF_8))
-                out.flush()
+            val get = request(server, "GET", pathFor("movie.mkv"), "bytes=10-19")
+            val head = request(server, "HEAD", pathFor("movie.mkv"), "bytes=10-19")
 
-                val resp = readResponse(socket.getInputStream())
-                assertEquals(206, resp.statusCode)
-                assertEquals("bytes 0-" + (threeGiB - 1) + "/" + threeGiB, resp.headers["content-range"])
-
-                val buffer = ByteArray(8192)
-                var bytesRead = 0
-                while (bytesRead < 8192) {
-                    val r = resp.bodyStream.read(buffer, bytesRead, 8192 - bytesRead)
-                    if (r < 0) break
-                    bytesRead += r
-                }
-                assertEquals(8192, bytesRead)
-                for (i in 0 until 8192) {
-                    assertEquals((i % 256).toByte(), buffer[i])
-                }
-            }
+            assertEquals(206, get.status)
+            assertEquals(get.status, head.status)
+            assertEquals(get.headers["content-length"], head.headers["content-length"])
+            assertEquals(get.headers["content-range"], head.headers["content-range"])
+            assertEquals(get.headers["content-type"], head.headers["content-type"])
+            assertEquals("10", head.headers["content-length"])
+            assertEquals("bytes 10-19/1000", head.headers["content-range"])
+            assertTrue(head.body.isEmpty())
+            assertArrayEquals(movieBytes.copyOfRange(10, 20), get.body)
+            assertEquals(1, fake.opened.get())
+            assertEquals(1, fake.closed.get())
         } finally {
             server.stop()
         }
     }
 
     @Test
-    fun testSingleByteRangeRequest() {
-        val threeGiB = 3L * 1024 * 1024 * 1024
-        val largeDataSource = object : SmbDataSource {
-            override fun getFileSize(path: String): Long = threeGiB
-            override fun readRange(path: String, start: Long, length: Long): ByteArray {
-                require(length <= 256 * 1024L)
-                return ByteArray(length.toInt()) { ((start + it) % 256).toByte() }
-            }
-            override fun listSiblingFiles(path: String): List<String> = emptyList()
-            override fun readFile(path: String): ByteArray = error("N/A")
-        }
-
-        val server = SmbStreamServer(largeDataSource, port = 0)
-        server.start()
+    fun rangeRequestsCoverOpenEndedSuffixAndUnsatisfiable() {
+        val fake = FakeDataSource(mapOf("movie.mkv" to movieBytes))
+        val server = newServer(fake)
         try {
-            Socket("127.0.0.1", server.port).use { socket ->
-                socket.soTimeout = 3000
-                val out = socket.getOutputStream()
-                val request = listOf(
-                    "GET /stream?path=large.mkv HTTP/1.1",
-                    "Host: 127.0.0.1",
-                    "Range: bytes=0-0",
-                    "Connection: close",
-                    "",
-                    ""
-                ).joinToString("" + 13.toChar() + 10.toChar())
-                out.write(request.toByteArray(Charsets.UTF_8))
-                out.flush()
+            val full = request(server, "GET", pathFor("movie.mkv"), "bytes=0-")
+            assertEquals(206, full.status)
+            assertEquals("bytes 0-999/1000", full.headers["content-range"])
+            assertEquals("1000", full.headers["content-length"])
+            assertArrayEquals(movieBytes, full.body)
 
-                val resp = readResponse(socket.getInputStream())
-                assertEquals(206, resp.statusCode)
-                assertEquals("bytes 0-0/" + threeGiB, resp.headers["content-range"])
-                assertEquals("1", resp.headers["content-length"])
+            val suffix = request(server, "GET", pathFor("movie.mkv"), "bytes=-50")
+            assertEquals(206, suffix.status)
+            assertEquals("bytes 950-999/1000", suffix.headers["content-range"])
+            assertEquals("50", suffix.headers["content-length"])
+            assertArrayEquals(movieBytes.copyOfRange(950, 1000), suffix.body)
 
-                val byteVal = resp.bodyStream.read()
-                assertEquals(0, byteVal)
-            }
+            val outside = request(server, "GET", pathFor("movie.mkv"), "bytes=1000-")
+            assertEquals(416, outside.status)
+            assertEquals("bytes */1000", outside.headers["content-range"])
+            assertEquals("0", outside.headers["content-length"])
+            assertTrue(outside.body.isEmpty())
         } finally {
             server.stop()
         }
     }
 
     @Test
-    fun testUnsatisfiableRangeReturns416() {
-        val threeGiB = 3L * 1024 * 1024 * 1024
-        val largeDataSource = object : SmbDataSource {
-            override fun getFileSize(path: String): Long = threeGiB
-            override fun readRange(path: String, start: Long, length: Long): ByteArray = ByteArray(0)
-            override fun listSiblingFiles(path: String): List<String> = emptyList()
-            override fun readFile(path: String): ByteArray = error("N/A")
-        }
-
-        val server = SmbStreamServer(largeDataSource, port = 0)
-        server.start()
+    fun shortReadsStillDeliverEveryByte() {
+        val data = ByteArray(100_000) { (it * 31 % 251).toByte() }
+        val fake = FakeDataSource(mapOf("large.mkv" to data), maxChunk = 17 * 1024)
+        val server = newServer(fake)
         try {
-            Socket("127.0.0.1", server.port).use { socket ->
-                socket.soTimeout = 3000
-                val out = socket.getOutputStream()
-                val request = listOf(
-                    "GET /stream?path=large.mkv HTTP/1.1",
-                    "Host: 127.0.0.1",
-                    "Range: bytes=" + threeGiB + "-",
-                    "Connection: close",
-                    "",
-                    ""
-                ).joinToString("" + 13.toChar() + 10.toChar())
-                out.write(request.toByteArray(Charsets.UTF_8))
-                out.flush()
-
-                val resp = readResponse(socket.getInputStream())
-                assertEquals(416, resp.statusCode)
-                assertEquals("bytes */" + threeGiB, resp.headers["content-range"])
-            }
+            val response = request(server, "GET", pathFor("large.mkv"), "bytes=0-")
+            assertEquals(206, response.status)
+            assertEquals("100000", response.headers["content-length"])
+            assertArrayEquals(data, response.body)
+            assertEquals(1, fake.opened.get())
+            assertEquals(1, fake.closed.get())
         } finally {
             server.stop()
         }
     }
 
     @Test
-    fun testFullGetReturns200() {
-        val server = SmbStreamServer(mockSmbClient, port = 0)
-        server.start()
+    fun oneReaderPerRequestAndReaderClosedOnDisconnect() {
+        val fake = FakeDataSource(mapOf("movie.mkv" to movieBytes))
+        val server = newServer(fake)
         try {
-            Socket("127.0.0.1", server.port).use { socket ->
-                socket.soTimeout = 3000
-                val out = socket.getOutputStream()
-                val request = listOf(
-                    "GET /stream?path=test.mkv HTTP/1.1",
-                    "Host: 127.0.0.1",
-                    "Connection: close",
-                    "",
-                    ""
-                ).joinToString("" + 13.toChar() + 10.toChar())
-                out.write(request.toByteArray(Charsets.UTF_8))
-                out.flush()
+            val first = request(server, "GET", pathFor("movie.mkv"))
+            val second = request(server, "GET", pathFor("movie.mkv"), "bytes=0-99")
+            assertEquals(200, first.status)
+            assertEquals(206, second.status)
+            assertEquals(2, fake.opened.get())
+            assertEquals(2, fake.closed.get())
+        } finally {
+            server.stop()
+        }
 
-                val resp = readResponse(socket.getInputStream())
-                assertEquals(200, resp.statusCode)
-                assertEquals("1000", resp.headers["content-length"])
-
-                val body = ByteArray(1000)
-                var total = 0
-                while (total < 1000) {
-                    val r = resp.bodyStream.read(body, total, 1000 - total)
-                    if (r < 0) break
-                    total += r
+        val bigBytes = ByteArray(16 * 1024 * 1024) { (it % 251).toByte() }
+        val disconnectFake = FakeDataSource(mapOf("big.mkv" to bigBytes), maxChunk = 64 * 1024)
+        val disconnectServer = newServer(disconnectFake)
+        try {
+            Socket("127.0.0.1", disconnectServer.port).use { socket ->
+                socket.soTimeout = 5000
+                socket.getOutputStream().apply {
+                    write(("GET " + pathFor("big.mkv") + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").toByteArray(Charsets.US_ASCII))
+                    flush()
                 }
-                assertEquals(1000, total)
+                val input = socket.getInputStream()
+                readHeaders(input)
+                input.read(ByteArray(1024))
             }
+            awaitTrue(5000) { disconnectFake.closed.get() == 1 }
+            assertEquals(1, disconnectFake.opened.get())
+        } finally {
+            disconnectServer.stop()
+        }
+    }
+
+    @Test
+    fun rejectsWrongTokenHostShareAndParentSegments() {
+        val fake = FakeDataSource(mapOf("movie.mkv" to movieBytes))
+        val server = newServer(fake)
+        try {
+            val wrongToken = request(server, "GET", "/ffffffffffffffffffffffffffffffff/$host/$share/movie.mkv")
+            assertEquals(403, wrongToken.status)
+
+            val wrongHost = request(server, "GET", "/$token/other/$share/movie.mkv")
+            assertEquals(403, wrongHost.status)
+
+            val wrongShare = request(server, "GET", "/$token/$host/Other/movie.mkv")
+            assertEquals(403, wrongShare.status)
+
+            val parent = request(server, "GET", "/$token/$host/$share/../movie.mkv")
+            assertEquals(400, parent.status)
+
+            val encodedParent = request(server, "GET", "/$token/$host/$share/%2e%2e/movie.mkv")
+            assertEquals(400, encodedParent.status)
+
+            assertEquals(0, fake.opened.get())
+            assertTrue(fake.requestedPaths.isEmpty())
         } finally {
             server.stop()
+        }
+    }
+
+    @Test
+    fun streamUrlRoundTripsSpecialFilename() {
+        val name = "A+B #1 (한글) [100%].mkv"
+        val relativePath = "Movies/$name"
+        val fake = FakeDataSource(mapOf(relativePath to movieBytes))
+        val server = newServer(fake)
+        try {
+            val rawPath = URI(server.getStreamUrl(relativePath)).rawPath
+            val response = request(server, "GET", rawPath)
+            assertEquals(200, response.status)
+            assertEquals("video/x-matroska", response.headers["content-type"])
+            assertArrayEquals(movieBytes, response.body)
+            assertEquals(listOf(relativePath), fake.requestedPaths.toList())
+
+            val segments = rawPath.split('/')
+            val upperPath = (listOf("", segments[1].uppercase(), segments[2].uppercase(), segments[3].uppercase()) +
+                segments.drop(4)).joinToString("/")
+            val upperResponse = request(server, "GET", upperPath)
+            assertEquals(200, upperResponse.status)
+            assertEquals(listOf(relativePath, relativePath), fake.requestedPaths.toList())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun multipleRangesFallBackToFullContent() {
+        val fake = FakeDataSource(mapOf("movie.mkv" to movieBytes))
+        val server = newServer(fake)
+        try {
+            val response = request(server, "GET", pathFor("movie.mkv"), "bytes=0-10,20-30")
+            assertEquals(200, response.status)
+            assertEquals("1000", response.headers["content-length"])
+            assertEquals(null, response.headers["content-range"])
+            assertArrayEquals(movieBytes, response.body)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun mapsMissingFileTo404AndOtherErrorsTo502() {
+        val missing = FakeDataSource(emptyMap<String, ByteArray>())
+        val missingServer = newServer(missing)
+        try {
+            assertEquals(404, request(missingServer, "GET", pathFor("gone.mkv")).status)
+            assertEquals(404, request(missingServer, "HEAD", pathFor("gone.mkv")).status)
+        } finally {
+            missingServer.stop()
+        }
+
+        val broken = FakeDataSource(emptyMap<String, ByteArray>(), openError = IOException("socket down"))
+        val brokenServer = newServer(broken)
+        try {
+            assertEquals(502, request(brokenServer, "GET", pathFor("gone.mkv")).status)
+        } finally {
+            brokenServer.stop()
+        }
+
+        val brokenHead = FakeDataSource(emptyMap<String, ByteArray>(), sizeError = IOException("socket down"))
+        val brokenHeadServer = newServer(brokenHead)
+        try {
+            assertEquals(502, request(brokenHeadServer, "HEAD", pathFor("gone.mkv")).status)
+        } finally {
+            brokenHeadServer.stop()
+        }
+    }
+
+    @Test
+    fun rejectsEncodedSeparatorsAndNulInSegments() {
+        val fake = FakeDataSource(mapOf("movie.mkv" to movieBytes))
+        val server = newServer(fake)
+        try {
+            assertEquals(400, request(server, "GET", pathFor("a%5Cb.mkv")).status)
+            assertEquals(400, request(server, "GET", pathFor("a%2Fb.mkv")).status)
+            assertEquals(400, request(server, "GET", pathFor("a%00b.mkv")).status)
+            assertEquals(0, fake.opened.get())
+            assertTrue(fake.requestedPaths.isEmpty())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun getUsesReaderSizeWhileHeadUsesFileSize() {
+        val fake = FakeDataSource(mapOf("movie.mkv" to movieBytes))
+        val server = newServer(fake)
+        try {
+            val get = request(server, "GET", pathFor("movie.mkv"))
+            assertEquals(200, get.status)
+            assertEquals("1000", get.headers["content-length"])
+            assertArrayEquals(movieBytes, get.body)
+            assertEquals(0, fake.sizeCalls.get())
+
+            val head = request(server, "HEAD", pathFor("movie.mkv"))
+            assertEquals(200, head.status)
+            assertEquals("1000", head.headers["content-length"])
+            assertEquals(1, fake.sizeCalls.get())
+            assertEquals(1, fake.opened.get())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun restartsOnSamePortAfterStop() {
+        val fake = FakeDataSource(mapOf("movie.mkv" to movieBytes))
+        val first = newServer(fake)
+        val firstPort = first.port
+        try {
+            assertEquals(200, request(first, "GET", pathFor("movie.mkv")).status)
+        } finally {
+            first.stop()
+        }
+
+        val second = newServer(fake, firstPort)
+        try {
+            assertEquals(firstPort, second.port)
+            assertEquals(200, request(second, "GET", pathFor("movie.mkv")).status)
+        } finally {
+            second.stop()
         }
     }
 }

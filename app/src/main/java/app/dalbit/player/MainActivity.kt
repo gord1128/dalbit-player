@@ -22,6 +22,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.dalbit.player.data.CacheHygieneManager
+import app.dalbit.player.data.EncryptedCredentialRepository
+import app.dalbit.player.data.SmbServerStore
+import app.dalbit.player.net.SmbClient
 import app.dalbit.player.net.SmbPlaybackManager
 import app.dalbit.player.playback.ShaderManager
 import app.dalbit.player.playback.LibMpvPlaybackController
@@ -32,7 +35,9 @@ import app.dalbit.player.playback.PlaybackLibrary
 import app.dalbit.player.playback.PlaybackState
 import app.dalbit.player.playback.PlayerViewModel
 import app.dalbit.player.subtitles.LocalSidecars
+import app.dalbit.player.subtitles.SidecarCache
 import app.dalbit.player.ui.DalbitApp
+import app.dalbit.player.ui.NasViewModel
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +50,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private lateinit var viewModel: PlayerViewModel
+    private lateinit var nasViewModel: NasViewModel
     private var hostToken = 0L
     private var becomingNoisyReceiverRegistered = false
     private val becomingNoisyReceiver by lazy {
@@ -84,30 +90,45 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NativeMpv.configure(applicationContext)
-        viewModel = ViewModelProvider(this, object : ViewModelProvider.Factory {
+        val appContext = applicationContext
+        val servers = SmbServerStore(appContext)
+        val credentials = EncryptedCredentialRepository(appContext)
+        val sidecarCache = SidecarCache(File(cacheDir, "subtitles"), NativeMpv.fontsDirectory(appContext))
+        val sidecars = LocalSidecars(appContext, sidecarCache)
+        val smb = SmbPlaybackManager(servers, credentials, sidecarCache)
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                require(modelClass == PlayerViewModel::class.java)
-                @Suppress("UNCHECKED_CAST")
-                val appContext = applicationContext
-                val controller = LibMpvPlaybackController()
-                val audioFocus = AudioFocusManager(appContext, controller)
-                val smb = SmbPlaybackManager(appContext)
-                val shaders = ShaderManager(appContext, NativeMpv)
-                val sidecars = LocalSidecars(appContext, NativeMpv.fontsDirectory(appContext))
-                return PlayerViewModel(
-                    controller,
-                    prepareSmb = smb::prepareSmbStream,
-                    closeSmb = smb::close,
-                    applyShader = { preset, deband -> shaders.applyShader(preset, deband) },
-                    audioFocus = audioFocus,
-                    prepareSidecars = sidecars::prepare,
-                    importSubtitle = sidecars::import,
-                    reencodeSubtitle = sidecars::reencode,
-                    library = PlaybackLibrary(appContext),
-                    mediaKey = { uri -> app.dalbit.player.data.MediaKeys.of(appContext, uri) },
-                ) as T
+                return (when {
+                    modelClass.isAssignableFrom(PlayerViewModel::class.java) -> {
+                        val controller = LibMpvPlaybackController()
+                        val audioFocus = AudioFocusManager(appContext, controller)
+                        val shaders = ShaderManager(appContext, NativeMpv)
+                        PlayerViewModel(
+                            controller,
+                            prepareSmb = smb::prepareSmbStream,
+                            closeSmb = smb::release,
+                            applyShader = { preset, deband -> shaders.applyShader(preset, deband) },
+                            audioFocus = audioFocus,
+                            prepareSidecars = sidecars::prepare,
+                            importSubtitle = sidecars::import,
+                            reencodeSubtitle = { file, charset ->
+                                if (file.readUri?.scheme == "smb") smb.reencode(file, charset) else sidecars.reencode(file, charset)
+                            },
+                            listEpisodes = { uri, name ->
+                                if (uri.scheme == "smb") smb.listVideos(uri) else sidecars.listVideos(uri, name)
+                            },
+                            library = PlaybackLibrary(appContext),
+                            mediaKey = { uri -> app.dalbit.player.data.MediaKeys.of(appContext, uri) },
+                        )
+                    }
+                    modelClass.isAssignableFrom(NasViewModel::class.java) -> NasViewModel(servers, credentials) { SmbClient(it) }
+                    else -> throw IllegalArgumentException("Unknown ViewModel class: $modelClass")
+                }) as T
             }
-        })[PlayerViewModel::class.java]
+        }
+        viewModel = ViewModelProvider(this, factory)[PlayerViewModel::class.java]
+        nasViewModel = ViewModelProvider(this, factory)[NasViewModel::class.java]
         hostToken = viewModel.bindHost()
 
         lifecycleScope.launch {
@@ -147,6 +168,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             DalbitApp(
                 viewModel = viewModel,
+                nasViewModel = nasViewModel,
                 onOpenVideo = { openDocument.launch(arrayOf("video/*")) },
                 onOpenSubtitle = { openSubtitle.launch(arrayOf("*/*")) },
                 onAllowSubtitleFolder = { openSubtitleFolder.launch(null) },
@@ -248,6 +270,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun displayNameFor(uri: Uri): String {
+        // Uri path segments are already decoded, so the SMB file name needs no further decoding.
         if (uri.scheme == "smb" || uri.scheme == "http" || uri.scheme == "https") {
             return uri.lastPathSegment ?: uri.toString()
         }

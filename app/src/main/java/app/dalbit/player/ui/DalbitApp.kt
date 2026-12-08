@@ -13,6 +13,7 @@ import app.dalbit.player.playback.PlayerViewModel
 @Composable
 fun DalbitApp(
     viewModel: PlayerViewModel,
+    nasViewModel: NasViewModel,
     onOpenVideo: () -> Unit,
     onOpenSubtitle: () -> Unit,
     onAllowSubtitleFolder: () -> Unit,
@@ -36,6 +37,9 @@ fun DalbitApp(
     val options by viewModel.options.collectAsState()
     val mediaInfo by viewModel.mediaInfo.collectAsState()
     val recent by viewModel.recent.collectAsState()
+    val episodes by viewModel.episodes.collectAsState()
+    val nasServers by nasViewModel.servers.collectAsState()
+    val nasBrowser by nasViewModel.browser.collectAsState()
 
     MaterialTheme {
         Box(Modifier.fillMaxSize()) {
@@ -54,6 +58,15 @@ fun DalbitApp(
                 onCloseMedia = viewModel::closeMedia,
                 onOpenRecent = viewModel::openRecent,
                 onRemoveRecent = viewModel::removeRecent,
+                nasServers = nasServers,
+                nasBrowser = nasBrowser,
+                onNasOpenServer = nasViewModel::openServer,
+                onNasSaveServer = nasViewModel::saveServer,
+                onNasRemoveServer = nasViewModel::removeServer,
+                onNasOpenFolder = nasViewModel::openFolder,
+                onNasGoUp = nasViewModel::goUp,
+                onNasClose = nasViewModel::closeBrowser,
+                onNasOpenVideo = { uri, name -> viewModel.openMedia(uri, name, persistentAccess = true) },
                 currentShader = shader,
                 onSelectShader = viewModel::selectShader,
                 debandEnabled = deband,
@@ -86,6 +99,10 @@ fun DalbitApp(
                 subtitleControls = subtitleControls,
                 onSubDelayChange = viewModel::setSubtitleDelay,
                 onSelectEncoding = viewModel::setSubtitleEncoding,
+                hasPrevious = episodes.previous != null,
+                hasNext = episodes.next != null,
+                onPrevious = viewModel::playPrevious,
+                onNext = viewModel::playNext,
             )
         }
     }

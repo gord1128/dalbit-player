@@ -3,6 +3,7 @@ package app.dalbit.player.playback
 import android.net.Uri
 import android.view.Surface
 import androidx.lifecycle.viewModelScope
+import app.dalbit.player.net.SmbSetupException
 import app.dalbit.player.net.SmbStreamResult
 import app.dalbit.player.subtitles.SidecarFile
 import app.dalbit.player.subtitles.SidecarResult
@@ -17,9 +18,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Neighbouring videos of the current one in its folder (natural order). */
+data class EpisodeNav(val previous: Episode? = null, val next: Episode? = null)
+
 class PlayerViewModel(
     private val controller: PlaybackController,
-    private val prepareSmb: (suspend (Uri) -> SmbStreamResult)? = null,
+    /** Connects to the NAS and returns the local stream URL plus its normalized sidecars (charset per source). */
+    private val prepareSmb: (suspend (Uri, (String) -> Charset?) -> SmbStreamResult)? = null,
     private val closeSmb: () -> Unit = {},
     private val applyShader: (ShaderPreset, Boolean) -> Boolean = { _, _ -> false },
     private val audioFocus: PlaybackAudioFocus = NoOpPlaybackAudioFocus,
@@ -29,6 +34,8 @@ class PlayerViewModel(
     private val importSubtitle: (suspend (Uri, Charset?) -> SidecarFile?)? = null,
     /** Rewrites a cached subtitle from its source with another charset. */
     private val reencodeSubtitle: (suspend (SidecarFile, Charset?) -> Boolean)? = null,
+    /** Videos in the same folder as (uri, display name), naturally sorted; SMB needs a prepared connection. */
+    private val listEpisodes: (suspend (Uri, String) -> List<Episode>)? = null,
     /** Per-video memory and the recent list; null keeps nothing between openings. */
     private val library: PlaybackLibrary? = null,
     /** Identifies the same file across URIs (MediaKeys); the default keeps the URI itself. */
@@ -115,6 +122,9 @@ class PlayerViewModel(
     private val mutableTimeline = MutableStateFlow(PlaybackTimeline())
     private val mutableControlError = MutableStateFlow<String?>(null)
     private var preparationJob: Job? = null
+    private var episodeJob: Job? = null
+    private val mutableEpisodes = MutableStateFlow(EpisodeNav())
+    val episodes: StateFlow<EpisodeNav> = mutableEpisodes.asStateFlow()
     /** Library key of the media being opened or played. */
     private var currentKey: String? = null
     private var lastProgressSave = 0L
@@ -201,6 +211,8 @@ class PlayerViewModel(
         mutableState.value = PlaybackState.Loading
         acceptedMedia = null
         pendingMedia = null
+        episodeJob?.cancel()
+        mutableEpisodes.value = EpisodeNav()
         if (uri.scheme == "smb") {
             val prepare = prepareSmb
             if (prepare == null) {
@@ -209,21 +221,21 @@ class PlayerViewModel(
             }
             preparationJob = viewModelScope.launch {
                 try {
-                    val result = prepare(uri)
+                    val result = prepare(uri, charsets)
                     if (generation != mediaGeneration) return@launch
                     val picked = importPicks(picks, charsets)
                     if (generation != mediaGeneration) return@launch
                     preparedUri = result.streamUri
-                    // SMB sidecars cannot be re-read for another encoding; the key is the sibling smb:// path.
-                    val base = uri.toString().substringBeforeLast('/')
-                    subtitles.offerInitial(result.subtitleFiles.map { SidecarFile(it, "$base/${Uri.encode(it.name)}", null) } + picked)
+                    subtitles.offerInitial(result.subtitles + picked)
                     pendingMedia = uri to displayName
                     startPendingMedia()
+                    loadEpisodes(uri, displayName, generation)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     if (generation == mediaGeneration) {
-                        mutableState.value = PlaybackState.Failed(uri, displayName, "SMB 영상을 열 수 없습니다")
+                        val message = (e as? SmbSetupException)?.message ?: "SMB 영상을 열 수 없습니다"
+                        mutableState.value = PlaybackState.Failed(uri, displayName, message)
                     }
                 }
             }
@@ -234,6 +246,7 @@ class PlayerViewModel(
             val prepare = prepareSidecars
             val local = uri.scheme == "content" || uri.scheme == "file"
             if (local) localMedia = uri to displayName
+            if (local) loadEpisodes(uri, displayName, generation)
             sidecarJob = viewModelScope.launch {
                 var found = emptyList<SidecarFile>()
                 if (local && prepare != null) {
@@ -293,6 +306,8 @@ class PlayerViewModel(
             mutableSubtitleFolderAccess.value = result.folderAccessible
             subtitles.offerRescan(result.subtitles)
             refreshPlaybackState()
+            // A new folder grant may also reveal the neighbouring episodes.
+            loadEpisodes(uri, displayName, generation)
         }
     }
 
@@ -475,6 +490,36 @@ class PlayerViewModel(
         publishRecent()
     }
 
+    /** The opened URI may differ from the folder listing's (picker vs tree URI), so a name match also counts. */
+    private fun loadEpisodes(uri: Uri, displayName: String, generation: Long) {
+        val list = listEpisodes ?: return
+        episodeJob?.cancel()
+        episodeJob = viewModelScope.launch {
+            val all = try {
+                list(uri, displayName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@launch
+            }
+            if (generation != mediaGeneration) return@launch
+            val index = all.indexOfFirst { it.uri == uri }.takeIf { it >= 0 }
+                ?: all.indexOfFirst { it.name == displayName }
+            mutableEpisodes.value = if (index < 0) EpisodeNav() else EpisodeNav(all.getOrNull(index - 1), all.getOrNull(index + 1))
+        }
+    }
+
+    fun playPrevious() {
+        mutableEpisodes.value.previous?.let(::openEpisode)
+    }
+
+    fun playNext() {
+        mutableEpisodes.value.next?.let(::openEpisode)
+    }
+
+    // Listed episodes come from a folder grant or the NAS, so they can be reopened later.
+    private fun openEpisode(episode: Episode) = openMedia(episode.uri, episode.name, persistentAccess = true)
+
     /** Leaves the player for the home screen; the engine keeps the file paused until the next opening. */
     fun closeMedia() {
         val status = controller.playbackStatus()
@@ -483,6 +528,8 @@ class PlayerViewModel(
         sidecarJob?.cancel()
         rescanJob?.cancel()
         encodingJob?.cancel()
+        episodeJob?.cancel()
+        mutableEpisodes.value = EpisodeNav()
         ++mediaGeneration
         audioFocus.onUserPaused()
         controller.setPaused(true)

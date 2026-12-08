@@ -6,13 +6,12 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import android.util.Log
+import app.dalbit.player.playback.Episode
+import app.dalbit.player.playback.VideoFiles
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.charset.Charset
-import java.security.MessageDigest
 
 /**
  * A normalized subtitle in the cache. [source] is the stable key of the original file (used for
@@ -25,16 +24,14 @@ data class SidecarResult(val subtitles: List<SidecarFile>, val folderAccessible:
 
 /**
  * Finds same-named subtitles and fonts next to a local (SAF) video through persisted folder grants,
- * normalizes subtitles into the cache and stages fonts into mpv's sub-fonts-dir.
+ * normalizes subtitles into the shared cache and stages fonts into mpv's sub-fonts-dir.
  */
 class LocalSidecars(
     context: Context,
-    private val fontsDirectory: File,
+    private val cache: SidecarCache,
 ) {
     private val context = context.applicationContext
     private val resolver = context.contentResolver
-    private val subtitleDirectory = File(context.cacheDir, "subtitles/local")
-    private val lock = Mutex()
 
     /**
      * [reset] drops the previous video's cached subtitles (initial search only, never on a rescan).
@@ -48,67 +45,52 @@ class LocalSidecars(
         charsetFor: (String) -> Charset?,
     ): SidecarResult = withContext(Dispatchers.IO) {
         // Clear before the (possibly slow) folder lookup so a file picked meanwhile is never deleted.
-        if (reset) lock.withLock { if (isCurrent()) subtitleDirectory.deleteRecursively() }
+        if (reset && isCurrent()) cache.clear("local")
         val folder = runCatching { findFolder(video, videoName) }
             .onFailure { Log.w(TAG, "folder lookup failed for $video", it) }.getOrNull()
         val children = folder?.let { runCatching { children(it.tree, it.documentId) }.getOrNull() }.orEmpty()
         Log.i(TAG, "sidecars: folder=${folder?.documentId} entries=${children.size}")
-        lock.withLock {
-            if (!isCurrent()) return@withLock SidecarResult(emptyList(), folder != null)
-            stageFonts(folder, children)
+        if (!isCurrent()) return@withContext SidecarResult(emptyList(), folder != null)
+        stageFonts(folder, children, isCurrent)
+        val subtitles = if (folder == null) {
+            emptyList()
+        } else {
             val byName = children.associateBy { it.name }
-            val subtitles = SubtitleMatcher.match(videoName, children.map { it.name }).mapNotNull { name ->
+            SubtitleMatcher.match(videoName, children.map { it.name }).mapNotNull { name ->
                 val child = byName.getValue(name)
-                if (child.size > MAX_SUBTITLE_BYTES) return@mapNotNull null
+                if (child.size > SidecarCache.MAX_SUBTITLE_BYTES) return@mapNotNull null
                 // The plain document URI stays the same whichever folder grant covers the file.
-                val source = DocumentsContract.buildDocumentUri(folder!!.tree.authority, child.documentId).toString()
+                val source = DocumentsContract.buildDocumentUri(folder.tree.authority, child.documentId).toString()
                 val readUri = child.uri(folder.tree)
-                runCatching { write(source, readUri, name, charsetFor(source)) }.getOrNull()
+                runCatching { cache.write("local", source, readUri, name, readCapped(readUri), charsetFor(source)) }.getOrNull()
             }
-            SidecarResult(subtitles, folder != null)
         }
+        SidecarResult(subtitles, folder != null)
     }
 
     /** Normalizes a user-picked subtitle into the cache; null when it is not a supported, readable subtitle. */
     suspend fun import(subtitle: Uri, charset: Charset?): SidecarFile? = withContext(Dispatchers.IO) {
         val name = runCatching { displayName(subtitle) }.getOrNull() ?: return@withContext null
         if (name.substringAfterLast('.', "").lowercase() !in SubtitleMatcher.SUBTITLE_EXTENSIONS) return@withContext null
-        runCatching { lock.withLock { write(subtitle.toString(), subtitle, name, charset) } }.getOrNull()
+        runCatching { cache.write("local", subtitle.toString(), subtitle, name, readCapped(subtitle), charset) }.getOrNull()
     }
 
     /** Rewrites [subtitle]'s cache file from its source with [charset] (null = detection). */
     suspend fun reencode(subtitle: SidecarFile, charset: Charset?): Boolean = withContext(Dispatchers.IO) {
         val readUri = subtitle.readUri ?: return@withContext false
-        runCatching {
-            val bytes = readCapped(readUri)
-            val normalized = SubtitleNormalizer.normalize(bytes, subtitle.file.name, charset)
-            lock.withLock {
-                // The OS may clear the cache directory between runs; recreate it before writing.
-                subtitle.file.parentFile?.mkdirs()
-                val temporary = File(subtitle.file.parentFile, subtitle.file.name + ".tmp")
-                temporary.writeText(normalized.cleanText, Charsets.UTF_8)
-                val renamed = temporary.renameTo(subtitle.file)
-                if (!renamed) temporary.delete()
-                check(renamed)
-            }
-        }.isSuccess
+        runCatching { cache.rewrite(subtitle, readCapped(readUri), charset) }.isSuccess
     }
 
-    private fun write(source: String, readUri: Uri, name: String, charset: Charset?): SidecarFile {
-        val bytes = readCapped(readUri)
-        val normalized = SubtitleNormalizer.normalize(bytes, name, charset)
-        // One directory per source keeps same-named files from different folders apart; the file
-        // keeps its original name because mpv shows it as the track title.
-        val directory = File(subtitleDirectory, sha256(source).take(16)).apply { mkdirs() }
-        val file = File(directory, File(name).name)
-        file.writeText(normalized.cleanText, Charsets.UTF_8)
-        return SidecarFile(file, source, readUri)
+    /** Videos in the same folder, naturally sorted; each episode keeps the folder-grant based URI. */
+    suspend fun listVideos(video: Uri, videoName: String): List<Episode> = withContext(Dispatchers.IO) {
+        val folder = runCatching { findFolder(video, videoName) }.getOrNull() ?: return@withContext emptyList()
+        val videos = runCatching { children(folder.tree, folder.documentId) }.getOrNull().orEmpty()
+            .filter { !it.isDirectory && VideoFiles.isVideo(it.name) }
+        videos.sortedWith(compareBy(VideoFiles.naturalOrder) { it.name })
+            .map { Episode(it.uri(folder.tree), it.name) }
     }
 
-    private fun sha256(value: String): String =
-        MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
-
-    /** Reads at most [MAX_SUBTITLE_BYTES]; some providers report no size, so the stream itself is bounded. */
+    /** Reads at most [SidecarCache.MAX_SUBTITLE_BYTES]; some providers report no size, so the stream itself is bounded. */
     private fun readCapped(uri: Uri): ByteArray = resolver.openInputStream(uri)!!.use { input ->
         val output = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(64 * 1024)
@@ -116,34 +98,27 @@ class LocalSidecars(
             val read = input.read(buffer)
             if (read < 0) break
             output.write(buffer, 0, read)
-            check(output.size() <= MAX_SUBTITLE_BYTES) { "subtitle too large" }
+            check(output.size() <= SidecarCache.MAX_SUBTITLE_BYTES) { "subtitle too large" }
         }
         output.toByteArray()
     }
 
-    /** Fonts in the video folder and its fonts/ child; the directory is rewritten only when the set changes. */
-    private fun stageFonts(folder: Folder?, children: List<Child>) {
-        val fonts = if (folder == null) emptyList() else buildList {
+    /** Fonts in the video folder and its fonts/ child, handed to the cache for set-based staging. */
+    private fun stageFonts(folder: Folder?, children: List<Child>, isCurrent: () -> Boolean) {
+        if (folder == null) {
+            cache.stageFonts(emptyList(), shouldCommit = isCurrent)
+            return
+        }
+        val fonts = buildList {
             addAll(children.filter { it.isFont })
             children.filter { it.isDirectory && it.name.equals("fonts", ignoreCase = true) }.forEach { dir ->
                 runCatching { children(folder.tree, dir.documentId) }.getOrNull()?.filter { it.isFont }?.let(::addAll)
             }
         }.distinctBy { it.name.lowercase() }
-        val wanted = fonts.associate { it.name to it.size }
-        val staged = fontsDirectory.listFiles().orEmpty().associate { it.name to it.length() }
-        if (wanted == staged) return
-        fontsDirectory.deleteRecursively()
-        fontsDirectory.mkdirs()
-        var total = 0L
-        for (font in fonts) {
-            if (total + font.size > MAX_FONT_BYTES) break
-            runCatching {
-                resolver.openInputStream(font.uri(folder!!.tree))!!.use { input ->
-                    File(fontsDirectory, font.name).outputStream().use { input.copyTo(it) }
-                }
-                total += font.size
-            }
-        }
+        cache.stageFonts(
+            fonts.map { font -> FontSource(font.name, font.size) { resolver.openInputStream(font.uri(folder.tree))!! } },
+            shouldCommit = isCurrent,
+        )
     }
 
     private fun findFolder(video: Uri, videoName: String): Folder? {
@@ -204,15 +179,12 @@ class LocalSidecars(
     private data class Folder(val tree: Uri, val documentId: String)
 
     private data class Child(val documentId: String, val name: String, val isDirectory: Boolean, val size: Long) {
-        val isFont get() = !isDirectory && name.substringAfterLast('.', "").lowercase() in FONT_EXTENSIONS
+        val isFont get() = !isDirectory && name.substringAfterLast('.', "").lowercase() in SidecarCache.FONT_EXTENSIONS
         fun uri(tree: Uri): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
     }
 
     private companion object {
         const val EXTERNAL_STORAGE = "com.android.externalstorage.documents"
-        val FONT_EXTENSIONS = setOf("ttf", "otf", "ttc")
-        const val MAX_SUBTITLE_BYTES = 10L * 1024 * 1024
-        const val MAX_FONT_BYTES = 100L * 1024 * 1024
         const val MAX_SEARCH_DEPTH = 4
         const val MAX_SEARCH_DIRECTORIES = 300
         const val TAG = "DalbitSidecars"

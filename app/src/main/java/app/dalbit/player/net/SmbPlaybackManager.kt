@@ -1,130 +1,317 @@
 package app.dalbit.player.net
 
-import android.content.Context
 import android.net.Uri
 import android.util.Log
-import app.dalbit.player.subtitles.SubtitleNormalizer
+import app.dalbit.player.data.CredentialRepository
+import app.dalbit.player.data.SmbServer
+import app.dalbit.player.data.SmbServerStore
+import app.dalbit.player.data.uriFor
+import app.dalbit.player.playback.Episode
+import app.dalbit.player.playback.VideoFiles
+import app.dalbit.player.subtitles.FontSource
+import app.dalbit.player.subtitles.SidecarCache
+import app.dalbit.player.subtitles.SidecarFile
+import app.dalbit.player.subtitles.SubtitleMatcher
+import java.io.Closeable
+import java.io.InputStream
+import java.nio.CharBuffer
+import java.nio.charset.Charset
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.ensureActive
-import kotlin.coroutines.coroutineContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.Closeable
-import java.io.File
 
 data class SmbStreamResult(
     val streamUri: Uri,
-    val subtitleFiles: List<File>
+    val subtitles: List<SidecarFile>,
 )
 
+/** A missing NAS configuration or password; the message is shown as the failure screen text. */
+class SmbSetupException(message: String) : Exception(message)
+
+/**
+ * Turns an smb:// URI into a local stream URL: finds the server settings and password, publishes a
+ * stream proxy, matches sidecar subtitles into the shared cache and stages fonts for mpv.
+ */
 class SmbPlaybackManager(
-    private val context: Context? = null,
-    private val customCacheDir: File? = null,
+    private val servers: SmbServerStore,
+    private val credentials: CredentialRepository,
+    private val cache: SidecarCache,
     private val serverPort: Int = 8920,
-    private val clientFactory: ((SmbConfig) -> SmbDataSource)? = null
+    private val clientFactory: (SmbConfig) -> SmbDataSource = { SmbClient(it) },
 ) : Closeable {
 
-    private val preparationMutex = Mutex()
-    private var currentServer: SmbStreamServer? = null
-    private var currentClient: Closeable? = null
-
-    private fun getCacheDir(): File {
-        return customCacheDir ?: context?.cacheDir ?: File(System.getProperty("java.io.tmpdir"), "dalbit_cache")
+    private class ActiveSession(
+        val server: SmbServer,
+        /** SHA-256 of the password, so an edited credential is detected without keeping plaintext. */
+        val credentialDigest: String,
+        val client: SmbDataSource,
+        val streamServer: SmbStreamServer,
+    ) {
+        /** True when the connection was made for exactly these settings and this password. */
+        fun matches(server: SmbServer, digest: String): Boolean =
+            this.server.host.unbracket().equals(server.host.unbracket(), ignoreCase = true) &&
+                this.server.port == server.port &&
+                this.server.share.equals(server.share, ignoreCase = true) &&
+                this.server.username == server.username &&
+                this.server.domain == server.domain &&
+                credentialDigest == digest
     }
 
-    suspend fun prepareSmbStream(smbUri: Uri): SmbStreamResult = preparationMutex.withLock {
-        try {
-            withContext(Dispatchers.IO) {
-                val host = smbUri.host ?: "NAS-IP"
-                val segments = smbUri.pathSegments
-                val share = segments.firstOrNull() ?: "Storage"
-                val relativePath = segments.drop(1).joinToString("/")
+    private val preparationMutex = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var active: ActiveSession? = null
+    /** Bumped by every preparation; a release requested before a newer preparation must not close it. */
+    private val requests = java.util.concurrent.atomic.AtomicLong()
 
-                stop()
-
-                val securePassword = context?.let {
-                    app.dalbit.player.data.EncryptedCredentialRepository(it).getPassword("smb_default")?.let { chars ->
-                        val s = String(chars)
-                        chars.fill('0')
-                        s
-                    }
-                } ?: ""
-
-                val config = SmbConfig(
-                    host = host,
-                    share = share,
-                    username = "gord1128",
-                    password = securePassword,
-                    domain = "",
-                    port = 445
-                )
-
-                val dataSource: SmbDataSource = if (clientFactory != null) {
-                    clientFactory.invoke(config)
-                } else {
-                    val client = SmbClient(config)
-                    currentClient = client
-                    client
-                }
-                if (dataSource is Closeable && clientFactory != null) {
-                    currentClient = dataSource
+    /** Connects, publishes the stream and returns its local URL plus the normalized sidecars. */
+    suspend fun prepareSmbStream(smbUri: Uri, charsetFor: (String) -> Charset?): SmbStreamResult {
+        requests.incrementAndGet()
+        return withContext(Dispatchers.IO) {
+            preparationMutex.withLock {
+                val server = resolveServer(smbUri)
+                val relativePath = smbUri.pathSegments.drop(1).joinToString("/")
+                val password = credentials.getPassword("smb:${server.id}")
+                    ?: throw SmbSetupException("NAS 비밀번호가 없습니다")
+                val session = try {
+                    val digest = passwordDigest(password)
+                    val config = SmbConfig(
+                        host = server.host,
+                        port = server.port,
+                        share = server.share,
+                        username = server.username,
+                        domain = server.domain,
+                        password = password,
+                    )
+                    openSession(server, digest, config, relativePath)
+                } finally {
+                    // SmbClient copies the password on construction; this array is ours alone.
+                    password.fill('\u0000')
                 }
 
-                try {
-                    dataSource.getFileSize(relativePath) // Authenticate before publishing a playable stream.
-                } catch (e: Exception) {
-                    stop()
-                    throw e
-                }
+                // A canceled preparation must not clear or replace the next video's cache entries.
                 coroutineContext.ensureActive()
-                val server = SmbStreamServer(dataSource, port = serverPort)
-                server.start()
-                currentServer = server
-
-                val streamUrl = server.getStreamUrl(relativePath)
-                Log.i("SmbStreamServer", "Streaming started: $streamUrl (proxy-ready)")
-
-                val normalizedSubFiles = mutableListOf<File>()
-                try {
-                    val matchingSubtitles = server.findMatchingSubtitles(relativePath)
-                    val parentPath = if (relativePath.contains('/')) relativePath.substringBeforeLast('/') else ""
-                    val cacheSubDir = File(getCacheDir(), "subtitles").apply { mkdirs() }
-
-                    for (subName in matchingSubtitles) {
-                        val fullSubPath = if (parentPath.isNotEmpty()) "$parentPath/$subName" else subName
-                        val rawBytes = dataSource.readFile(fullSubPath)
-                        val normalized = SubtitleNormalizer.normalize(rawBytes, subName)
-                        val subFile = File(cacheSubDir, subName)
-                        subFile.writeText(normalized.cleanText, Charsets.UTF_8)
-                        normalizedSubFiles.add(subFile)
-                        Log.i("SubtitleNormalizer", "sub-add: ${subFile.absolutePath}")
-                    }
-                } catch (e: Exception) {
-                    Log.w("SmbStreamServer", "Failed to fetch matching subtitles: ${e.message}")
-                }
-
+                cache.clear("smb")
+                val videoName = smbUri.lastPathSegment ?: relativePath.substringAfterLast('/')
+                val subtitles = collectSubtitles(session, server, videoName, relativePath, charsetFor)
                 coroutineContext.ensureActive()
-                SmbStreamResult(Uri.parse(streamUrl), normalizedSubFiles)
+                val job = coroutineContext[Job]
+                stageFonts(session, relativePath) { job?.isActive != false }
+                Log.i(TAG, "Streaming ${server.name}: $relativePath")
+                SmbStreamResult(Uri.parse(session.streamServer.getStreamUrl(relativePath)), subtitles)
             }
-        } catch (e: Exception) {
-            stop()
-            throw e
         }
     }
 
-    fun stop() {
-        try {
-            currentServer?.stop()
-        } catch (_: Exception) {}
-        try {
-            currentClient?.close()
-        } catch (_: Exception) {}
-        currentServer = null
-        currentClient = null
+    /** Re-reads a subtitle from the connected server when [file] came from it. */
+    suspend fun reencode(file: SidecarFile, charset: Charset?): Boolean = withContext(Dispatchers.IO) {
+        preparationMutex.withLock {
+            val readUri = file.readUri ?: return@withLock false
+            val session = active ?: return@withLock false
+            if (!matches(session.server, readUri)) return@withLock false
+            val relativePath = readUri.pathSegments.drop(1).joinToString("/")
+            runCatching {
+                val bytes = session.client.readFile(relativePath, SidecarCache.MAX_SUBTITLE_BYTES)
+                cache.rewrite(file, bytes, charset)
+            }.isSuccess
+        }
     }
 
-    override fun close() {
-        stop()
+    /** Videos in the same folder as [smbUri], using the connection prepared for that server. */
+    suspend fun listVideos(smbUri: Uri): List<Episode> = withContext(Dispatchers.IO) {
+        preparationMutex.withLock {
+            val session = active ?: return@withLock emptyList()
+            if (!matches(session.server, smbUri)) return@withLock emptyList()
+            val parent = smbUri.pathSegments.drop(1).joinToString("/").substringBeforeLast('/', "")
+            runCatching { session.client.list(parent) }.getOrNull().orEmpty()
+                .filter { !it.isDirectory && VideoFiles.isVideo(it.name) }
+                .sortedWith(compareBy(VideoFiles.naturalOrder) { it.name })
+                .map { entry ->
+                    val path = if (parent.isEmpty()) entry.name else "$parent/${entry.name}"
+                    Episode(session.server.uriFor(path), entry.name)
+                }
+        }
     }
+
+    /** Asynchronous shutdown; safe to call from the main thread because smbj closes on the IO dispatcher. */
+    fun release() {
+        val requested = requests.get()
+        scope.launch {
+            preparationMutex.withLock {
+                if (requests.get() != requested) return@withLock
+                val session = active ?: return@withLock
+                active = null
+                closeSession(session)
+            }
+        }
+    }
+
+    override fun close() = release()
+
+    private fun resolveServer(smbUri: Uri): SmbServer {
+        val host = smbUri.host?.unbracket() ?: throw SmbSetupException("NAS 설정이 없습니다")
+        val port = smbUri.port.takeIf { it > 0 } ?: 445
+        val share = smbUri.pathSegments.firstOrNull() ?: throw SmbSetupException("NAS 설정이 없습니다")
+        return servers.find(host, port, share) ?: throw SmbSetupException("NAS 설정이 없습니다")
+    }
+
+    private fun matches(server: SmbServer, uri: Uri): Boolean {
+        if (uri.scheme != "smb") return false
+        val port = uri.port.takeIf { it > 0 } ?: 445
+        val share = uri.pathSegments.firstOrNull() ?: return false
+        return uri.host?.unbracket()?.equals(server.host.unbracket(), ignoreCase = true) == true &&
+            port == server.port &&
+            share.equals(server.share, ignoreCase = true)
+    }
+
+    /**
+     * Reuses the connection only for unchanged settings and password. A dead reused session is
+     * dropped and reconnected once with the current settings.
+     */
+    private fun openSession(server: SmbServer, digest: String, config: SmbConfig, relativePath: String): ActiveSession {
+        active?.let { existing ->
+            if (existing.matches(server, digest) && runCatching { existing.client.getFileSize(relativePath) }.isSuccess) {
+                return existing
+            }
+            active = null
+            closeSession(existing)
+        }
+
+        val client = clientFactory(config)
+        val streamServer = SmbStreamServer(
+            dataSource = client,
+            host = server.host,
+            smbPort = server.port,
+            share = server.share,
+            token = servers.streamToken(),
+            listenPort = serverPort,
+        )
+        try {
+            // Authenticate before publishing a playable stream.
+            client.getFileSize(relativePath)
+            streamServer.start()
+        } catch (e: Exception) {
+            runCatching { streamServer.close() }
+            runCatching { client.close() }
+            throw e
+        }
+        return ActiveSession(server, digest, client, streamServer).also { active = it }
+    }
+
+    private fun closeSession(session: ActiveSession) {
+        runCatching { session.streamServer.close() }
+        runCatching { session.client.close() }
+    }
+
+    private fun collectSubtitles(
+        session: ActiveSession,
+        server: SmbServer,
+        videoName: String,
+        relativePath: String,
+        charsetFor: (String) -> Charset?,
+    ): List<SidecarFile> {
+        val parent = relativePath.substringBeforeLast('/', "")
+        val entries = runCatching { session.client.list(parent) }.getOrNull().orEmpty()
+        val byName = entries.associateBy { it.name }
+        return SubtitleMatcher.match(videoName, entries.filter { !it.isDirectory }.map { it.name })
+            .mapNotNull { name ->
+                val entry = byName[name] ?: return@mapNotNull null
+                if (entry.size > SidecarCache.MAX_SUBTITLE_BYTES) return@mapNotNull null
+                val path = if (parent.isEmpty()) name else "$parent/$name"
+                val uri = server.uriFor(path)
+                val bytes = runCatching { session.client.readFile(path, SidecarCache.MAX_SUBTITLE_BYTES) }
+                    .getOrNull() ?: return@mapNotNull null
+                runCatching { cache.write("smb", uri.toString(), uri, name, bytes, charsetFor(uri.toString())) }
+                    .getOrNull()
+            }
+    }
+
+    /** Same folder and its fonts/ child; an empty list still clears the previous video's fonts. */
+    private fun stageFonts(session: ActiveSession, relativePath: String, shouldCommit: () -> Boolean) {
+        val parent = relativePath.substringBeforeLast('/', "")
+        val entries = runCatching { session.client.list(parent) }.getOrNull().orEmpty()
+        val candidates = buildList {
+            entries.filter { !it.isDirectory && isFont(it.name) }.forEach { entry ->
+                add(entry to if (parent.isEmpty()) entry.name else "$parent/${entry.name}")
+            }
+            entries.firstOrNull { it.isDirectory && it.name.equals("fonts", ignoreCase = true) }?.let { fonts ->
+                val fontsPath = if (parent.isEmpty()) fonts.name else "$parent/${fonts.name}"
+                runCatching { session.client.list(fontsPath) }.getOrNull().orEmpty()
+                    .filter { !it.isDirectory && isFont(it.name) }
+                    .forEach { add(it to "$fontsPath/${it.name}") }
+            }
+        }.distinctBy { (entry, _) -> entry.name.lowercase() }
+        cache.stageFonts(
+            candidates.map { (entry, path) ->
+                FontSource(entry.name, entry.size) { SmbInputStream(session.client.openReader(path)) }
+            },
+            shouldCommit = shouldCommit,
+        )
+    }
+
+    private fun isFont(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase() in SidecarCache.FONT_EXTENSIONS
+
+    /** Hashes the password without keeping a plaintext copy; the encoder buffer is wiped too. */
+    private fun passwordDigest(password: CharArray): String {
+        val encoded = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(password))
+        val bytes = ByteArray(encoded.remaining())
+        try {
+            encoded.get(bytes)
+            return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        } finally {
+            if (encoded.hasArray()) encoded.array().fill(0)
+            bytes.fill(0)
+        }
+    }
+
+    private companion object {
+        const val TAG = "DalbitSmb"
+    }
+}
+
+/** Android keeps the brackets of an IPv6 literal in [Uri.getHost]; server settings store the bare host. */
+private fun String.unbracket(): String = removePrefix("[").removeSuffix("]")
+
+/** Bridges a streamed [SmbReader] to the [InputStream] that font staging copies from. */
+private class SmbInputStream(private val reader: SmbReader) : InputStream() {
+    private val buffer = ByteArray(64 * 1024)
+    private var bufferOffset = 0
+    private var bufferLength = 0
+    private var position = 0L
+    private var finished = false
+
+    override fun read(): Int {
+        if (read(buffer, 0, 1) < 0) return -1
+        return buffer[0].toInt() and 0xFF
+    }
+
+    override fun read(target: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (bufferOffset >= bufferLength) {
+            if (finished) return -1
+            val read = reader.read(position, buffer, buffer.size)
+            if (read <= 0) {
+                finished = true
+                return -1
+            }
+            position += read
+            bufferOffset = 0
+            bufferLength = read
+        }
+        val count = minOf(length, bufferLength - bufferOffset)
+        System.arraycopy(buffer, bufferOffset, target, offset, count)
+        bufferOffset += count
+        return count
+    }
+
+    override fun close() = reader.close()
 }

@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.dalbit.player.R
+import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.MediaInfo
 import app.dalbit.player.playback.MediaTrack
 import app.dalbit.player.playback.PlaybackOptions
@@ -83,6 +84,19 @@ fun HomeScreen(
     subtitleControls: app.dalbit.player.playback.SubtitleControls = app.dalbit.player.playback.SubtitleControls(),
     onSubDelayChange: (Double) -> Unit = {},
     onSelectEncoding: (app.dalbit.player.playback.SubtitleEncoding) -> Unit = {},
+    hasPrevious: Boolean = false,
+    hasNext: Boolean = false,
+    onPrevious: () -> Unit = {},
+    onNext: () -> Unit = {},
+    nasServers: List<SmbServer> = emptyList(),
+    nasBrowser: NasBrowserState? = null,
+    onNasOpenServer: (String) -> Unit = {},
+    onNasSaveServer: (SmbServer, CharArray?) -> Unit = { _, _ -> },
+    onNasRemoveServer: (String) -> Unit = {},
+    onNasOpenFolder: (String) -> Unit = {},
+    onNasGoUp: () -> Unit = {},
+    onNasClose: () -> Unit = {},
+    onNasOpenVideo: (android.net.Uri, String) -> Unit = { _, _ -> },
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
@@ -120,8 +134,14 @@ fun HomeScreen(
     val density = LocalDensity.current
     val clearancePx = with(density) { 12.dp.roundToPx() }
 
-    BackHandler(enabled = state != PlaybackState.Empty) {
-        if (inspectorOpen) inspectorOpen = false else onCloseMedia()
+    val openBrowser = nasBrowser
+    BackHandler(enabled = mediaKey != null || state != PlaybackState.Empty || openBrowser != null) {
+        when {
+            mediaKey != null -> if (inspectorOpen) inspectorOpen = false else onCloseMedia()
+            state != PlaybackState.Empty -> onCloseMedia()
+            openBrowser != null && !openBrowser.loading && openBrowser.error == null && openBrowser.path.isNotEmpty() -> onNasGoUp()
+            else -> onNasClose()
+        }
     }
 
     val capsuleActuallyVisible = mediaKey != null && (controlsVisible || ready?.isPlaying != true || accessible)
@@ -220,7 +240,7 @@ fun HomeScreen(
                         .align(Alignment.BottomCenter)
                         .onSizeChanged { oscOuterHeightPx = it.height }
                         .safeDrawingPadding()
-                        .padding(horizontal = 24.dp, vertical = 24.dp)
+                        .padding(horizontal = 12.dp, vertical = 24.dp)
                 ) {
                     IinaOscCapsule(
                         playing = ready?.isPlaying == true,
@@ -239,6 +259,10 @@ fun HomeScreen(
                         subtitlesEnabled = subTracks.any { it.selected },
                         onToggleSubtitles = { interact(); onToggleSubtitles() },
                         onOpenInspector = { interact(); inspectorOpen = !inspectorOpen },
+                        hasPrevious = hasPrevious,
+                        hasNext = hasNext,
+                        onPrevious = { interact(); onPrevious() },
+                        onNext = { interact(); onNext() },
                     )
                 }
             }
@@ -274,44 +298,48 @@ fun HomeScreen(
                 onRefreshMediaInfo = onRefreshMediaInfo,
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
+        } else if (state == PlaybackState.Empty && nasBrowser != null) {
+            val browser = nasBrowser
+            NasBrowserScreen(
+                browser = browser,
+                onGoUp = onNasGoUp,
+                onClose = onNasClose,
+                onOpenFolder = onNasOpenFolder,
+                onOpenVideo = onNasOpenVideo,
+                modifier = Modifier.fillMaxSize(),
+            )
         } else {
-            Column(
-                modifier = Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-            ) {
-                when (state) {
-                    PlaybackState.Empty -> {
-                        Text(stringResource(R.string.app_name), color = Color.White, style = MaterialTheme.typography.headlineMedium)
-                        Button(onClick = onOpenVideo) { Text("영상 열기") }
-                        if (recent.isNotEmpty()) {
-                            LazyColumn(
-                                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(top = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                items(recent, key = { it.key }) { media ->
-                                    RecentRow(
-                                        media = media,
-                                        onOpen = { onOpenRecent(media) },
-                                        onRemove = { onRemoveRecent(media.key) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    PlaybackState.Loading -> {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp))
-                        TextButton(onClick = onOpenVideo) { Text("다른 영상 열기", color = Color.LightGray) }
-                    }
-                    is PlaybackState.Failed -> {
-                        Text(state.message, color = Color.White)
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(onClick = onOpenVideo) { Text("다시 선택") }
-                            TextButton(onClick = onCloseMedia) { Text("처음으로", color = Color.LightGray) }
-                        }
-                    }
-                    else -> Unit
+            when (state) {
+                PlaybackState.Empty -> EmptyHome(
+                    onOpenVideo = onOpenVideo,
+                    recent = recent,
+                    onOpenRecent = onOpenRecent,
+                    onRemoveRecent = onRemoveRecent,
+                    nasServers = nasServers,
+                    onNasOpenServer = onNasOpenServer,
+                    onNasSaveServer = onNasSaveServer,
+                    onNasRemoveServer = onNasRemoveServer,
+                )
+                PlaybackState.Loading -> Column(
+                    modifier = Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                ) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp))
+                    TextButton(onClick = onOpenVideo) { Text("다른 영상 열기", color = Color.LightGray) }
                 }
+                is PlaybackState.Failed -> Column(
+                    modifier = Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                ) {
+                    Text(state.message, color = Color.White)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = onOpenVideo) { Text("다시 선택") }
+                        TextButton(onClick = onCloseMedia) { Text("처음으로", color = Color.LightGray) }
+                    }
+                }
+                else -> Unit
             }
         }
 
@@ -328,6 +356,52 @@ fun HomeScreen(
             ) {
                 Text(controlError, color = Color.White, style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+}
+
+@Composable
+private fun EmptyHome(
+    onOpenVideo: () -> Unit,
+    recent: List<RecentMedia>,
+    onOpenRecent: (RecentMedia) -> Unit,
+    onRemoveRecent: (String) -> Unit,
+    nasServers: List<SmbServer>,
+    onNasOpenServer: (String) -> Unit,
+    onNasSaveServer: (SmbServer, CharArray?) -> Unit,
+    onNasRemoveServer: (String) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .safeDrawingPadding()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        contentPadding = PaddingValues(vertical = 24.dp),
+    ) {
+        item {
+            Text(stringResource(R.string.app_name), color = Color.White, style = MaterialTheme.typography.headlineMedium)
+        }
+        item {
+            Button(onClick = onOpenVideo) { Text("영상 열기") }
+        }
+        item {
+            NasServerSection(
+                servers = nasServers,
+                onOpenServer = onNasOpenServer,
+                onSaveServer = onNasSaveServer,
+                onRemoveServer = onNasRemoveServer,
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+            )
+        }
+        items(recent, key = { it.key }) { media ->
+            RecentRow(
+                media = media,
+                onOpen = { onOpenRecent(media) },
+                onRemove = { onRemoveRecent(media.key) },
+            )
         }
     }
 }
