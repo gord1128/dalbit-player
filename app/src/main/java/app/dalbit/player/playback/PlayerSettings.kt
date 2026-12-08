@@ -6,8 +6,6 @@ enum class SubtitleEncoding(val label: String, val mpvValue: String) {
 }
 
 data class SubtitleStyle(
-    val scale: Float = 1f,
-    val position: Int = 100,
     val delay: Double = 0.0,
     val encoding: SubtitleEncoding = SubtitleEncoding.Auto,
 )
@@ -16,40 +14,42 @@ data class ExternalSubtitle(val uri: String, val name: String)
 
 data class MediaSettings(
     val fit: VideoFit = VideoFit.Fit,
-    val audioId: Long? = null,
     // auto, off, id:<native ID>, or uri:<external subtitle URI>.
     val subtitle: String = "auto",
     val externalSubtitles: List<ExternalSubtitle> = emptyList(),
     val subtitleStyles: Map<String, SubtitleStyle> = emptyMap(),
 )
 
-data class AppSettings(
-    val subtitleScale: Float = 1f,
-    val subtitlePosition: Int = 100,
-    val doubleTapSeek: Boolean = true,
-    val swipeSeek: Boolean = true,
-    val swipeBrightness: Boolean = true,
-    val swipeVolume: Boolean = true,
-)
-
-data class PlayerOptions(
-    val speed: Float = 1f,
-    val volume: Float = 100f,
-    val brightness: Float = -1f,
-    val fit: VideoFit = VideoFit.Fit,
-    val repeat: Boolean = false,
-    val locked: Boolean = false,
-    val subtitleStyle: SubtitleStyle = SubtitleStyle(),
-)
-
+/** One video in the library. [key] identifies the file across URIs (MediaKeys); [uri] reopens it. */
 data class RecentMedia(
+    val key: String,
     val uri: String,
     val name: String,
     val positionSeconds: Double = 0.0,
     val durationSeconds: Double? = null,
     val completed: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis(),
-    val fingerprint: String? = null,
     val persistentAccess: Boolean = false,
     val settings: MediaSettings = MediaSettings(),
+)
+
+/** Engine-side playback options shown in the inspector. */
+data class PlaybackOptions(
+    val speed: Double = 1.0,
+    val volume: Int = 100,
+    val audioDelay: Double = 0.0,
+    val fit: VideoFit = VideoFit.Fit,
+)
+
+/** Decoder and stream facts for the inspector's info tab. */
+data class MediaInfo(
+    val decoder: String?,
+    val softwareDecoding: Boolean,
+    val videoFormat: String?,
+    val width: Int?,
+    val height: Int?,
+    val fps: Double?,
+    val pixelFormat: String?,
+    val source: String,
+    val cacheSeconds: Double?,
 )

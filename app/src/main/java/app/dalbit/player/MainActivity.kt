@@ -21,6 +21,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import app.dalbit.player.data.CacheHygieneManager
 import app.dalbit.player.net.SmbPlaybackManager
 import app.dalbit.player.playback.ShaderManager
 import app.dalbit.player.playback.LibMpvPlaybackController
@@ -32,9 +33,17 @@ import app.dalbit.player.playback.PlaybackState
 import app.dalbit.player.playback.PlayerViewModel
 import app.dalbit.player.subtitles.LocalSidecars
 import app.dalbit.player.ui.DalbitApp
+import java.io.File
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private companion object {
+        /** The subtitle cache is trimmed once per process, not per Activity recreation. */
+        var cacheHygieneStarted = false
+    }
+
     private lateinit var viewModel: PlayerViewModel
     private var hostToken = 0L
     private var becomingNoisyReceiverRegistered = false
@@ -95,6 +104,7 @@ class MainActivity : ComponentActivity() {
                     importSubtitle = sidecars::import,
                     reencodeSubtitle = sidecars::reencode,
                     library = PlaybackLibrary(appContext),
+                    mediaKey = { uri -> app.dalbit.player.data.MediaKeys.of(appContext, uri) },
                 ) as T
             }
         })[PlayerViewModel::class.java]
@@ -149,17 +159,34 @@ class MainActivity : ComponentActivity() {
                 },
                 onToggleFullscreen = ::toggleFullscreen,
                 onBrightnessChange = ::setScreenBrightness,
+                onVolumeChange = ::setVolumeFraction,
                 onVolumeRelative = ::adjustVolume,
+                currentVolume = ::currentVolumeFraction,
             )
         }
 
-        if (viewModel.state.value == PlaybackState.Empty) intent?.data?.let(::openMedia)
+        if (!cacheHygieneStarted) {
+            cacheHygieneStarted = true
+            lifecycleScope.launch(Dispatchers.IO) {
+                CacheHygieneManager(File(cacheDir, "subtitles")).enforceLimit()
+            }
+        }
+
+        // A recreated Activity (rotation, process restore) still carries the old VIEW intent; it was handled already.
+        val incoming = intent
+        if (savedInstanceState == null &&
+            incoming != null &&
+            incoming.action == Intent.ACTION_VIEW &&
+            (incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+        ) {
+            incoming.data?.let(::openMedia)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.data?.let(::openMedia)
+        if (intent.action == Intent.ACTION_VIEW) intent.data?.let(::openMedia)
     }
 
     private fun toggleFullscreen() {
@@ -187,6 +214,24 @@ class MainActivity : ComponentActivity() {
         audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
     }
 
+    /** Absolute volume from a 0..1 drag; the app's own HUD replaces the system one. */
+    private fun setVolumeFraction(fraction: Float) {
+        val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return
+        val index = (fraction.coerceIn(0f, 1f) * max).roundToInt()
+        if (index != audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
+        }
+    }
+
+    private fun currentVolumeFraction(): Float {
+        val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return 0f
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return 0f
+        return audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+    }
+
     private fun openMedia(uri: Uri) {
         if (uri.scheme == "content") {
             val readPermission = Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -198,7 +243,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        viewModel.openMedia(uri, displayNameFor(uri))
+        val persistentAccess = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+        viewModel.openMedia(uri, displayNameFor(uri), persistentAccess)
     }
 
     private fun displayNameFor(uri: Uri): String {

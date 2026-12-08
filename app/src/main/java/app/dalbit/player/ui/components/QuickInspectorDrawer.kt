@@ -6,6 +6,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -14,9 +15,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.dalbit.player.playback.MediaInfo
 import app.dalbit.player.playback.MediaTrack
 import app.dalbit.player.playback.ShaderPreset
 import app.dalbit.player.playback.SubtitleControls
@@ -50,7 +53,8 @@ fun QuickInspectorDrawer(
     onSelectEncoding: (SubtitleEncoding) -> Unit = {},
     mediaUri: String? = null,
     displayName: String? = null,
-    bufferBytes: Long = 0L,
+    mediaInfo: MediaInfo? = null,
+    onRefreshMediaInfo: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -69,6 +73,8 @@ fun QuickInspectorDrawer(
                 .clip(drawerShape)
                 .background(Color(0xEE16161A)) // Dark acrylic glass
                 .border(width = 1.dp, color = Color(0x24FFFFFF), shape = drawerShape)
+                // Keep taps on the drawer from reaching the gesture overlay behind it.
+                .pointerInput(Unit) { detectTapGestures { } }
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header with title and close button
@@ -161,7 +167,8 @@ fun QuickInspectorDrawer(
                         InspectorTab.Info -> InfoTabContent(
                             mediaUri = mediaUri,
                             displayName = displayName,
-                            bufferBytes = bufferBytes
+                            mediaInfo = mediaInfo,
+                            onRefreshMediaInfo = onRefreshMediaInfo
                         )
                     }
                 }

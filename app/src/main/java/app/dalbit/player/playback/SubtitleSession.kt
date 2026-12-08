@@ -25,7 +25,8 @@ internal class SubtitleSession(
     private val controller: PlaybackController,
     private val library: PlaybackLibrary?,
 ) {
-    private var media: Pair<Uri, String>? = null
+    /** Library key, reopen URI and display name of the current media. */
+    private var media: Triple<String, Uri, String>? = null
     private var settings = MediaSettings()
     /** Loaded external subtitles by cache path (mpv's external-filename). */
     private val externals = mutableMapOf<String, SidecarFile>()
@@ -36,6 +37,8 @@ internal class SubtitleSession(
     private var selectionToApply: String? = null
     /** Set once the user chose a track or file; later automatic results must not change it. */
     private var userOverrode = false
+    /** Selection key shown before the last CC toggle turned subtitles off. */
+    private var toggledOffKey: String? = null
 
     private val mutableTracks = MutableStateFlow<List<MediaTrack>>(emptyList())
     private val mutableControls = MutableStateFlow(SubtitleControls())
@@ -44,9 +47,9 @@ internal class SubtitleSession(
 
     val rememberedPicked: List<ExternalSubtitle> get() = settings.externalSubtitles
 
-    fun reset(uri: Uri, displayName: String) {
-        media = uri to displayName
-        settings = library?.find(uri.toString())?.settings ?: MediaSettings()
+    fun reset(key: String, uri: Uri, displayName: String) {
+        media = Triple(key, uri, displayName)
+        settings = library?.find(key)?.settings ?: MediaSettings()
         externals.clear()
         pending = emptyList()
         rememberedPicks.clear()
@@ -54,8 +57,27 @@ internal class SubtitleSession(
         initialReady = false
         selectionToApply = settings.subtitle
         userOverrode = false
+        toggledOffKey = null
         mutableTracks.value = emptyList()
         mutableControls.value = SubtitleControls()
+    }
+
+    /** Re-reads the track list, e.g. after an audio track change. */
+    fun refreshTracks() {
+        mutableTracks.value = controller.tracks()
+    }
+
+    /** CC button: hides the shown subtitle, or shows the one hidden last (else the first). False if impossible. */
+    fun toggle(): Boolean {
+        val subs = mutableTracks.value.filter { it.type == "sub" }
+        if (subs.any { it.selected }) {
+            val key = effectiveKey()
+            if (!select(null)) return false
+            toggledOffKey = key
+            return true
+        }
+        val target = toggledOffKey?.let(::trackForKey) ?: subs.firstOrNull() ?: return false
+        return select(target.id)
     }
 
     /** Immutable charset lookup for IO workers; [settings] itself is main-thread only. */
@@ -225,12 +247,26 @@ internal class SubtitleSession(
         save()
     }
 
+    private fun trackForKey(key: String): MediaTrack? = when {
+        key.startsWith("id:") -> key.removePrefix("id:").toLongOrNull()?.let { id ->
+            mutableTracks.value.firstOrNull { it.type == "sub" && it.id == id }
+        }
+        key.startsWith("uri:") -> externals.values.firstOrNull { it.source == key.removePrefix("uri:") }?.let(::trackFor)
+        else -> null
+    }
+
+    /** Stores only the subtitle fields; other owners keep theirs in the same record. */
     private fun save() {
-        val (uri, name) = media ?: return
+        val (key, uri, name) = media ?: return
         val library = library ?: return
-        val record = library.find(uri.toString())?.copy(name = name, settings = settings, updatedAt = System.currentTimeMillis())
-            ?: RecentMedia(uri.toString(), name, settings = settings)
-        library.save(record)
+        val subtitle = settings
+        library.update(key, uri.toString(), name) { record ->
+            record.copy(settings = record.settings.copy(
+                subtitle = subtitle.subtitle,
+                externalSubtitles = subtitle.externalSubtitles,
+                subtitleStyles = subtitle.subtitleStyles,
+            ))
+        }
     }
 
     private fun formatDelay(seconds: Double): String =

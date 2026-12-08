@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -110,6 +111,9 @@ fun handleKeyEvent(
 
 enum class HudType { NONE, BRIGHTNESS, VOLUME, SEEK }
 
+/** Which gesture a drag turned into once it passed the touch slop. */
+private enum class DragAxis { NONE, VERTICAL, HORIZONTAL }
+
 @Composable
 fun PlayerGestureOverlay(
     onSingleTap: () -> Unit,
@@ -118,7 +122,8 @@ fun PlayerGestureOverlay(
     onBrightnessChange: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
     currentBrightness: Float,
-    currentVolume: Float,
+    /** Read when a volume drag starts, so the drag never jumps from a stale value. */
+    currentVolume: () -> Float,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit = {}
 ) {
@@ -126,8 +131,18 @@ fun PlayerGestureOverlay(
     var seekDeltaText by remember { mutableStateOf("") }
     var hudDismissJob by remember { mutableIntStateOf(0) }
 
-    var localBrightness by remember(currentBrightness) { mutableFloatStateOf(currentBrightness) }
-    var localVolume by remember(currentVolume) { mutableFloatStateOf(currentVolume) }
+    // The pointer loops below outlive recompositions; they must call the latest callbacks
+    // (e.g. seeks computed from the current position) and read the latest levels.
+    val latestTap by rememberUpdatedState(onSingleTap)
+    val latestDoubleTapSeek by rememberUpdatedState(onDoubleTapSeek)
+    val latestSeekRelative by rememberUpdatedState(onSeekRelative)
+    val latestBrightnessChange by rememberUpdatedState(onBrightnessChange)
+    val latestVolumeChange by rememberUpdatedState(onVolumeChange)
+    val latestBrightness by rememberUpdatedState(currentBrightness)
+    val latestVolume by rememberUpdatedState(currentVolume)
+
+    var localBrightness by remember { mutableFloatStateOf(currentBrightness) }
+    var localVolume by remember { mutableFloatStateOf(currentVolume()) }
     var accumulatedSeekDelta by remember { mutableDoubleStateOf(0.0) }
 
     LaunchedEffect(activeHud, hudDismissJob) {
@@ -146,84 +161,111 @@ fun PlayerGestureOverlay(
                 .fillMaxSize()
                 .pointerInput(totalWidth, totalHeight) {
                     detectTapGestures(
-                        onTap = { onSingleTap() },
+                        onTap = { latestTap() },
                         onDoubleTap = { offset ->
                             val zone = classifyGestureZone(offset.x, totalWidth)
                             when (zone) {
                                 GestureZone.LEFT -> {
-                                    onDoubleTapSeek(-10.0)
+                                    latestDoubleTapSeek(-10.0)
                                     seekDeltaText = "-10초"
                                     activeHud = HudType.SEEK
                                     hudDismissJob++
                                 }
                                 GestureZone.RIGHT -> {
-                                    onDoubleTapSeek(10.0)
+                                    latestDoubleTapSeek(10.0)
                                     seekDeltaText = "+10초"
                                     activeHud = HudType.SEEK
                                     hudDismissJob++
                                 }
                                 GestureZone.CENTER -> {
-                                    onSingleTap()
+                                    latestTap()
                                 }
                             }
                         }
                     )
                 }
                 .pointerInput(totalWidth, totalHeight) {
+                    val touchSlop = viewConfiguration.touchSlop
                     var startZone: GestureZone? = null
-                    var isDragging = false
+                    var axis: DragAxis? = null
+                    var downPosition = Offset.Zero
 
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull() ?: continue
 
-                            if (change.pressed && !isDragging) {
+                            if (startZone == null) {
+                                if (!change.pressed) continue
                                 startZone = classifyGestureZone(change.position.x, totalWidth)
-                                isDragging = true
+                                downPosition = change.position
+                                axis = null
                                 accumulatedSeekDelta = 0.0
-                            } else if (change.pressed && isDragging) {
-                                val delta = change.position - change.previousPosition
-                                when (startZone) {
+                                continue
+                            }
+
+                            if (!change.pressed) {
+                                if (axis == DragAxis.HORIZONTAL && accumulatedSeekDelta != 0.0) {
+                                    latestSeekRelative(accumulatedSeekDelta)
+                                }
+                                startZone = null
+                                axis = null
+                                continue
+                            }
+
+                            // Keep taps and double taps alive until the drag passes the slop.
+                            if (axis == null) {
+                                val traveled = change.position - downPosition
+                                if (traveled.getDistance() < touchSlop) continue
+                                axis = when (startZone) {
+                                    GestureZone.CENTER ->
+                                        if (abs(traveled.x) > abs(traveled.y)) DragAxis.HORIZONTAL else DragAxis.NONE
+                                    else ->
+                                        if (abs(traveled.y) > abs(traveled.x)) DragAxis.VERTICAL else DragAxis.NONE
+                                }
+                                if (axis == DragAxis.VERTICAL && startZone == GestureZone.RIGHT) {
+                                    localVolume = latestVolume().coerceIn(0.0f, 1.0f)
+                                }
+                                if (axis == DragAxis.VERTICAL && startZone == GestureZone.LEFT) {
+                                    localBrightness = latestBrightness.coerceIn(0.01f, 1.0f)
+                                }
+                                change.consume()
+                                continue
+                            }
+
+                            val delta = change.position - change.previousPosition
+                            when (axis) {
+                                DragAxis.VERTICAL -> when (startZone) {
                                     GestureZone.LEFT -> {
                                         val deltaB = calculateBrightnessDelta(delta.y, totalHeight)
                                         localBrightness = (localBrightness + deltaB).coerceIn(0.01f, 1.0f)
-                                        onBrightnessChange(localBrightness)
+                                        latestBrightnessChange(localBrightness)
                                         activeHud = HudType.BRIGHTNESS
                                         hudDismissJob++
-                                        change.consume()
                                     }
                                     GestureZone.RIGHT -> {
                                         val deltaV = calculateVolumeDelta(delta.y, totalHeight)
                                         localVolume = (localVolume + deltaV).coerceIn(0.0f, 1.0f)
-                                        onVolumeChange(localVolume)
+                                        latestVolumeChange(localVolume)
                                         activeHud = HudType.VOLUME
                                         hudDismissJob++
-                                        change.consume()
                                     }
-                                    GestureZone.CENTER -> {
-                                        if (abs(delta.x) > abs(delta.y)) {
-                                            val deltaS = calculateSeekDeltaSeconds(delta.x, totalWidth)
-                                            accumulatedSeekDelta += deltaS
-                                            val sign = if (accumulatedSeekDelta >= 0) "+" else "-"
-                                            val absVal = abs(accumulatedSeekDelta).toInt()
-                                            val min = absVal / 60
-                                            val sec = absVal % 60
-                                            seekDeltaText = "%s%02d:%02d".format(sign, min, sec)
-                                            activeHud = HudType.SEEK
-                                            hudDismissJob++
-                                            change.consume()
-                                        }
-                                    }
-                                    null -> Unit
+                                    else -> Unit
                                 }
-                            } else if (!change.pressed && isDragging) {
-                                if (startZone == GestureZone.CENTER && accumulatedSeekDelta != 0.0) {
-                                    onSeekRelative(accumulatedSeekDelta)
+                                DragAxis.HORIZONTAL -> {
+                                    val deltaS = calculateSeekDeltaSeconds(delta.x, totalWidth)
+                                    accumulatedSeekDelta += deltaS
+                                    val sign = if (accumulatedSeekDelta >= 0) "+" else "-"
+                                    val absVal = abs(accumulatedSeekDelta).toInt()
+                                    val min = absVal / 60
+                                    val sec = absVal % 60
+                                    seekDeltaText = "%s%02d:%02d".format(sign, min, sec)
+                                    activeHud = HudType.SEEK
+                                    hudDismissJob++
                                 }
-                                isDragging = false
-                                startZone = null
+                                DragAxis.NONE, null -> Unit
                             }
+                            change.consume()
                         }
                     }
                 }

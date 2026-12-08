@@ -23,6 +23,8 @@ internal interface NativeMpvBridge {
     fun reloadSubtitle(id: Long): Boolean = false
     fun setOption(name: String, value: String): Boolean = false
     fun saveWatchLater(): Boolean = false
+    fun deleteWatchLater(): Boolean = false
+    fun property(name: String): String? = null
 }
 
 internal object NativeMpv : NativeMpvBridge {
@@ -140,6 +142,12 @@ internal object NativeMpv : NativeMpvBridge {
 
     override fun saveWatchLater(): Boolean = loadFailure == null && nativeSaveWatchLater()
 
+    override fun deleteWatchLater(): Boolean = loadFailure == null && nativeDeleteWatchLater()
+
+    override fun property(name: String): String? =
+        if (loadFailure != null || '\u0000' in name) null
+        else nativeGetProperty(name)?.toString(Charsets.UTF_8)?.takeIf { it.isNotEmpty() }
+
     override fun attachSurface(surface: Surface): Boolean = loadFailure == null && nativeAttachSurface(surface)
 
     override fun resizeSurface(width: Int, height: Int): Boolean =
@@ -161,6 +169,8 @@ internal object NativeMpv : NativeMpvBridge {
     private external fun nativeInitialize(): Boolean
     private external fun nativeConfigure(context: Context, watchLaterDirectory: String, configDirectory: String): Boolean
     private external fun nativeSaveWatchLater(): Boolean
+    private external fun nativeDeleteWatchLater(): Boolean
+    private external fun nativeGetProperty(name: String): ByteArray?
     private external fun nativeLoad(uri: String): Boolean
     private external fun nativeSetPaused(paused: Boolean): Boolean
     private external fun nativeAttachSurface(surface: Surface): Boolean

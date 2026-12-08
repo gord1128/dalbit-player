@@ -27,7 +27,7 @@ class HomeScreenTest {
     }
 
     @Test
-    fun ready_state_shows_media_name_and_actual_paused_status() {
+    fun ready_state_shows_player_controls() {
         composeRule.setContent {
             HomeScreen(
                 state = PlaybackState.Ready(
@@ -39,8 +39,7 @@ class HomeScreenTest {
             )
         }
 
-        composeRule.onNodeWithText("sample.mp4").assertExists()
-        composeRule.onNodeWithText("일시정지됨").assertExists()
-        composeRule.onNodeWithText("재생").assertHasClickAction()
+        composeRule.onNodeWithText("맞춤").assertExists().assertHasClickAction()
+        composeRule.onNodeWithText("CC").assertExists().assertHasClickAction()
     }
 }

@@ -146,6 +146,8 @@ class PlayerViewModelTest {
         val focus = FakePlaybackAudioFocus()
         val viewModel = PlayerViewModel(controller, audioFocus = focus)
         viewModel.openMedia(Uri.parse("content://media/42"), "sample.mp4")
+        // Loading always sets the play/pause intent (pause is global in mpv); only later calls matter here.
+        controller.pausedValues.clear()
         controller.status = PlaybackStatus.Playing
 
         viewModel.pauseForBecomingNoisy()
@@ -192,6 +194,7 @@ class PlayerViewModelTest {
         val viewModel = PlayerViewModel(controller)
         val uri = Uri.parse("content://media/external/video/media/42")
         viewModel.openMedia(uri, "sample.mp4")
+        controller.pausedValues.clear()
         controller.status = PlaybackStatus.Paused
         viewModel.refreshPlaybackState()
 
@@ -262,7 +265,7 @@ class PlayerViewModelTest {
     @Test
     fun `a remembered off choice survives sidecars that arrive after playback starts`() {
         val library = library()
-        library.save(RecentMedia(video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "off")))
+        library.save(RecentMedia(video.toString(), video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "off")))
         val controller = FakePlaybackController()
         controller.addEmbedded(selected = true)
         val late = kotlinx.coroutines.CompletableDeferred<app.dalbit.player.subtitles.SidecarResult>()
@@ -282,7 +285,7 @@ class PlayerViewModelTest {
         val library = library()
         val best = sidecar("movie.ko.srt")
         val chosen = sidecar("movie.en.srt")
-        library.save(RecentMedia(video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "uri:${chosen.source}")))
+        library.save(RecentMedia(video.toString(), video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "uri:${chosen.source}")))
         val controller = FakePlaybackController()
         val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, _, _, _ -> found(best, chosen) }, library = library)
         viewModel.openMedia(video, "movie.mkv")
@@ -295,7 +298,7 @@ class PlayerViewModelTest {
     @Test
     fun `a remembered picked file that cannot be read falls back to the best sidecar`() {
         val library = library()
-        library.save(RecentMedia(video.toString(), "movie.mkv", settings = MediaSettings(
+        library.save(RecentMedia(video.toString(), video.toString(), "movie.mkv", settings = MediaSettings(
             subtitle = "uri:content://gone/a.srt", externalSubtitles = listOf(ExternalSubtitle("content://gone/a.srt", "a.srt")))))
         val controller = FakePlaybackController()
         val best = sidecar("movie.ko.srt")
@@ -386,7 +389,7 @@ class PlayerViewModelTest {
         val library = library()
         val best = sidecar("movie.ko.srt")
         val chosen = sidecar("movie.en.srt")
-        library.save(RecentMedia(video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "uri:${chosen.source}")))
+        library.save(RecentMedia(video.toString(), video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "uri:${chosen.source}")))
         val controller = FakePlaybackController()
         val first = kotlinx.coroutines.CompletableDeferred<app.dalbit.player.subtitles.SidecarResult>()
         val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, reset, _, _ ->
@@ -406,7 +409,7 @@ class PlayerViewModelTest {
     fun `a remembered sidecar is shown once a folder grant makes it reachable`() {
         val library = library()
         val chosen = sidecar("movie.en.srt")
-        library.save(RecentMedia(video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "uri:${chosen.source}")))
+        library.save(RecentMedia(video.toString(), video.toString(), "movie.mkv", settings = MediaSettings(subtitle = "uri:${chosen.source}")))
         val controller = FakePlaybackController()
         val viewModel = PlayerViewModel(controller, prepareSidecars = { _, _, reset, _, _ ->
             if (reset) app.dalbit.player.subtitles.SidecarResult(emptyList(), folderAccessible = false)
@@ -419,6 +422,137 @@ class PlayerViewModelTest {
         viewModel.rescanSidecars()
         idle()
         assertEquals(chosen.file.absolutePath, controller.selectedSub()?.externalFilename)
+    }
+
+    @Test
+    fun `the same file through another URI keeps its subtitle delay, one recent entry and the reopenable URI`() {
+        val library = library()
+        val controller = FakePlaybackController()
+        controller.addEmbedded(selected = true)
+        val other = Uri.parse("content://media/external/video/media/7")
+        val viewModel = PlayerViewModel(controller, library = library, mediaKey = { "local:primary/Movies/movie.mkv" })
+        play(viewModel, controller, video, persistent = true)
+        viewModel.setSubtitleDelay(1.5)
+        controller.options.clear()
+        play(viewModel, controller, other)
+        assertEquals("1.50", controller.options["sub-delay"])
+        val recent = viewModel.recent.value.single()
+        // A temporary grant (e.g. a file manager's VIEW intent) must not replace the URI that can be reopened later.
+        assertEquals(video.toString(), recent.uri)
+    }
+
+    @Test
+    fun `progress is saved every 10 seconds while playing and finishing clears the resume point`() {
+        val library = library()
+        var now = 0L
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller, library = library, clock = { now })
+        val token = viewModel.bindHost()
+        controller.time = PlaybackTimeline(positionSeconds = 30.0, durationSeconds = 1440.0, seekable = true)
+        play(viewModel, controller, video)
+        now = 9_000
+        viewModel.refreshPlaybackState()
+        assertEquals(0, controller.watchLaterSaves)
+        now = 10_000
+        controller.time = controller.time.copy(positionSeconds = 40.0)
+        viewModel.refreshPlaybackState()
+        assertEquals(1, controller.watchLaterSaves)
+        assertEquals(40.0, library.find(video.toString())!!.positionSeconds, 0.0)
+        controller.status = PlaybackStatus.Ended
+        viewModel.refreshPlaybackState()
+        assertEquals(1, controller.watchLaterDeletes)
+        org.junit.Assert.assertTrue(library.find(video.toString())!!.completed)
+        // Leaving after the end must not write the end position back as a resume point.
+        viewModel.stopHost(token, changingConfigurations = false)
+        assertEquals(1, controller.watchLaterSaves)
+    }
+
+    @Test
+    fun `audio delay stays on the 50 ms grid within one second`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        viewModel.setAudioDelay(0.1 + 0.05)
+        assertEquals("0.15", controller.options["audio-delay"])
+        viewModel.setAudioDelay(-0.05 + 0.05)
+        assertEquals("0.00", controller.options["audio-delay"])
+        viewModel.setAudioDelay(5.0)
+        assertEquals("1.00", controller.options["audio-delay"])
+        assertEquals(1.0, viewModel.options.value.audioDelay, 0.0)
+    }
+
+    @Test
+    fun `CC toggle brings back the subtitle that was shown, not the first one`() {
+        val controller = FakePlaybackController()
+        controller.addEmbedded(selected = false)
+        controller.addEmbedded(selected = true)
+        val viewModel = PlayerViewModel(controller)
+        play(viewModel, controller, video)
+        viewModel.toggleSubtitles()
+        org.junit.Assert.assertNull(controller.selectedSub())
+        viewModel.toggleSubtitles()
+        assertEquals(2L, controller.selectedSub()?.id)
+    }
+
+    @Test
+    fun `screen fit is remembered per video and reset for a video without one`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller, library = library())
+        val second = Uri.parse("content://media/external/video/media/9")
+        play(viewModel, controller, video)
+        viewModel.setFit(VideoFit.Fill)
+        assertEquals("1", controller.options["panscan"])
+        play(viewModel, controller, second)
+        assertEquals("0", controller.options["panscan"])
+        assertEquals(VideoFit.Fit, viewModel.options.value.fit)
+        play(viewModel, controller, video)
+        assertEquals("1", controller.options["panscan"])
+        assertEquals(VideoFit.Fill, viewModel.options.value.fit)
+    }
+
+    @Test
+    fun `closing the player saves progress and stays on the home screen`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller, library = library())
+        controller.time = PlaybackTimeline(positionSeconds = 100.0, durationSeconds = 1440.0, seekable = true)
+        play(viewModel, controller, video)
+        viewModel.closeMedia()
+        assertEquals(PlaybackState.Empty, viewModel.state.value)
+        assertEquals(1, controller.watchLaterSaves)
+        assertEquals(true, controller.pausedValues.last())
+        assertEquals(100.0, viewModel.recent.value.single().positionSeconds, 0.0)
+        // The engine keeps the paused file; polling must not pull the screen back to it.
+        viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Empty, viewModel.state.value)
+    }
+
+    @Test
+    fun `a new file plays even though the closed previous one left mpv paused`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        play(viewModel, controller, video)
+        viewModel.closeMedia()
+        viewModel.openMedia(Uri.parse("content://media/external/video/media/9"), "b.mkv")
+        assertEquals(false, controller.pausedValues.last())
+    }
+
+    @Test
+    fun `reopening a recent entry whose URI lost its grant keeps that entry`() {
+        val controller = FakePlaybackController()
+        var identified = true
+        val viewModel = PlayerViewModel(controller, library = library(), mediaKey = {
+            if (identified) "local:primary/Movies/movie.mkv" else it.toString()
+        })
+        play(viewModel, controller, video)
+        identified = false
+        viewModel.openRecent(viewModel.recent.value.single())
+        assertEquals("local:primary/Movies/movie.mkv", viewModel.recent.value.single().key)
+    }
+
+    private fun play(viewModel: PlayerViewModel, controller: FakePlaybackController, uri: Uri, persistent: Boolean = false) {
+        viewModel.openMedia(uri, "movie.mkv", persistent)
+        idle()
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
     }
 
     private class FakePlaybackAudioFocus(
@@ -462,7 +596,7 @@ class PlayerViewModelTest {
             return true
         }
         override fun selectTrack(type: String, id: Long?): Boolean {
-            trackList = trackList.map { it.copy(selected = it.type == type && it.id == id) }
+            trackList = trackList.map { if (it.type == type) it.copy(selected = it.id == id) else it }
             return true
         }
         override fun reloadSubtitle(id: Long): Boolean {
@@ -473,6 +607,12 @@ class PlayerViewModelTest {
         }
         override fun setOption(name: String, value: String): Boolean { options[name] = value; return true }
         override fun tracks(): List<MediaTrack> = trackList
+        var time = PlaybackTimeline()
+        var watchLaterSaves = 0
+        var watchLaterDeletes = 0
+        override fun timeline(): PlaybackTimeline = time
+        override fun saveWatchLater(): Boolean { watchLaterSaves++; return true }
+        override fun deleteWatchLater(): Boolean { watchLaterDeletes++; return true }
         val loadedUris = mutableListOf<Uri>()
         val pausedValues = mutableListOf<Boolean>()
         var status = PlaybackStatus.Loading

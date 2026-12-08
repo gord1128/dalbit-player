@@ -7,6 +7,8 @@ import app.dalbit.player.net.SmbStreamResult
 import app.dalbit.player.subtitles.SidecarFile
 import app.dalbit.player.subtitles.SidecarResult
 import java.nio.charset.Charset
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -27,9 +29,17 @@ class PlayerViewModel(
     private val importSubtitle: (suspend (Uri, Charset?) -> SidecarFile?)? = null,
     /** Rewrites a cached subtitle from its source with another charset. */
     private val reencodeSubtitle: (suspend (SidecarFile, Charset?) -> Boolean)? = null,
-    /** Per-video subtitle memory; null keeps nothing between openings. */
-    library: PlaybackLibrary? = null,
+    /** Per-video memory and the recent list; null keeps nothing between openings. */
+    private val library: PlaybackLibrary? = null,
+    /** Identifies the same file across URIs (MediaKeys); the default keeps the URI itself. */
+    private val mediaKey: (Uri) -> String = { it.toString() },
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) : ViewModel() {
+    private companion object {
+        /** Resume point and recent-list progress are saved this often while playing (crash safety). */
+        const val PROGRESS_INTERVAL_MS = 10_000L
+    }
+
     private val subtitles = SubtitleSession(controller, library)
 
     // Only generation/visibility markers survive recreation; no Activity or Surface is retained.
@@ -58,12 +68,10 @@ class PlayerViewModel(
             pausePendingLoad = true
             audioFocus.onUserPaused()
             val statusBeforePause = controller.playbackStatus()
-            controller.setPaused(true)
-            if (acceptedMedia != null &&
-                (statusBeforePause == PlaybackStatus.Playing || statusBeforePause == PlaybackStatus.Paused)
-            ) {
-                controller.saveWatchLater()
+            if (statusBeforePause == PlaybackStatus.Playing || statusBeforePause == PlaybackStatus.Paused) {
+                persistProgress()
             }
+            controller.setPaused(true)
             audioFocus.abandonFocus()
         }
         surfaceController?.detachSurface()
@@ -107,6 +115,16 @@ class PlayerViewModel(
     private val mutableTimeline = MutableStateFlow(PlaybackTimeline())
     private val mutableControlError = MutableStateFlow<String?>(null)
     private var preparationJob: Job? = null
+    /** Library key of the media being opened or played. */
+    private var currentKey: String? = null
+    private var lastProgressSave = 0L
+    private val mutableOptions = MutableStateFlow(PlaybackOptions())
+    private val mutableMediaInfo = MutableStateFlow<MediaInfo?>(null)
+    private val mutableRecent = MutableStateFlow(library?.recent().orEmpty())
+    val options: StateFlow<PlaybackOptions> = mutableOptions.asStateFlow()
+    val mediaInfo: StateFlow<MediaInfo?> = mutableMediaInfo.asStateFlow()
+    /** Recently opened videos, newest first. */
+    val recent: StateFlow<List<RecentMedia>> = mutableRecent.asStateFlow()
     private var sidecarJob: Job? = null
     private var rescanJob: Job? = null
     private var encodingJob: Job? = null
@@ -142,7 +160,16 @@ class PlayerViewModel(
     val timeline: StateFlow<PlaybackTimeline> = mutableTimeline.asStateFlow()
     val controlError: StateFlow<String?> = mutableControlError.asStateFlow()
 
-    fun openMedia(uri: Uri, displayName: String) {
+    /** [knownKey] reuses a library key (recent list) when the URI can no longer be identified, e.g. after a lost grant. */
+    fun openMedia(uri: Uri, displayName: String, persistentAccess: Boolean = false, knownKey: String? = null) {
+        // mpv no longer saves on its own when another file replaces this one; the old file must also stop
+        // now, not when the new one loads (SMB preparation or a failure could leave it playing unseen).
+        if (controller.playbackStatus().let { it == PlaybackStatus.Playing || it == PlaybackStatus.Paused }) {
+            persistProgress()
+            controller.setPaused(true)
+            // Requested again before the next load; a failed opening must not keep it.
+            audioFocus.abandonFocus()
+        }
         preparationJob?.cancel()
         sidecarJob?.cancel()
         rescanJob?.cancel()
@@ -150,10 +177,23 @@ class PlayerViewModel(
         val generation = ++mediaGeneration
         preparedUri = null
         localMedia = null
-        subtitles.reset(uri, displayName)
+        // A lost grant makes the key fall back to the URI itself; the recent entry's key still names the file.
+        val key = mediaKey(uri).let { if (knownKey != null && it == uri.toString()) knownKey else it }
+        currentKey = key
+        val record = library?.find(key)
+        // A temporary grant must not replace a reopenable URI of the same file.
+        val persistent = persistentAccess || uri.scheme == "smb"
+        val keepOld = record != null && record.persistentAccess && !persistent
+        library?.update(key, uri.toString(), displayName) {
+            it.copy(uri = if (keepOld) it.uri else uri.toString(), name = displayName, persistentAccess = persistent || keepOld)
+        }
+        publishRecent()
+        subtitles.reset(key, uri, displayName)
         // IO work only sees snapshots of this video's memory, never the live main-thread state.
         val charsets = subtitles.charsetSnapshot()
         val picks = subtitles.rememberedPicked
+        mutableOptions.value = mutableOptions.value.copy(fit = record?.settings?.fit ?: VideoFit.Fit)
+        mutableMediaInfo.value = null
         mutableSubtitleFolderAccess.value = true
         pausePendingLoad = false
         mutableTimeline.value = PlaybackTimeline()
@@ -332,9 +372,8 @@ class PlayerViewModel(
         controller.load(preparedUri ?: uri).fold(
             onSuccess = {
                 acceptedMedia = uri to displayName
-                if (pausePendingLoad) {
-                    controller.setPaused(true)
-                }
+                // pause is global in mpv: a paused or finished previous file must not leave this one paused.
+                controller.setPaused(pausePendingLoad)
             },
             onFailure = {
                 audioFocus.abandonFocus()
@@ -350,6 +389,7 @@ class PlayerViewModel(
         }
         val (uri, displayName) = acceptedMedia ?: return
         val wasPlayable = mutableState.value is PlaybackState.Ready || mutableState.value is PlaybackState.Ended
+        val wasEnded = mutableState.value is PlaybackState.Ended
         mutableState.value = when (controller.playbackStatus()) {
             PlaybackStatus.Loading -> PlaybackState.Loading
             PlaybackStatus.Playing -> PlaybackState.Ready(uri, displayName, true)
@@ -364,12 +404,191 @@ class PlayerViewModel(
                 PlaybackState.Failed(uri, displayName, "이 영상을 열 수 없습니다")
             }
         }
-        val playable = mutableState.value is PlaybackState.Ready || mutableState.value is PlaybackState.Ended
+        val state = mutableState.value
+        val playable = state is PlaybackState.Ready || state is PlaybackState.Ended
+        if (playable && !wasPlayable) onBecamePlayable()
         if (playable && !subtitles.onPlayable(becamePlayable = !wasPlayable)) {
             mutableControlError.value = "외부 자막을 불러올 수 없습니다"
         }
         mutableTimeline.value = if (playable) controller.timeline() else PlaybackTimeline()
+        when {
+            state is PlaybackState.Ended && !wasEnded -> markWatched()
+            state is PlaybackState.Ready && state.isPlaying && clock() - lastProgressSave >= PROGRESS_INTERVAL_MS ->
+                persistProgress()
+        }
     }
+
+    /** watch-later restored this file's options before playback began; show them and re-apply its fit. */
+    private fun onBecamePlayable() {
+        lastProgressSave = clock()
+        val current = mutableOptions.value
+        mutableOptions.value = current.copy(
+            speed = controller.property("speed")?.toDoubleOrNull() ?: current.speed,
+            volume = controller.property("volume")?.toDoubleOrNull()?.roundToInt() ?: current.volume,
+            audioDelay = controller.property("audio-delay")?.toDoubleOrNull() ?: current.audioDelay,
+        )
+        // panscan/keepaspect are global in mpv: the previous file's fit would leak otherwise.
+        applyFit(current.fit)
+    }
+
+    /** Saves the resume point (mpv watch-later) and the recent-list progress of the loaded media. */
+    private fun persistProgress() {
+        val (uri, name) = acceptedMedia ?: return
+        val key = currentKey ?: return
+        lastProgressSave = clock()
+        controller.saveWatchLater()
+        val timeline = controller.timeline()
+        library?.update(key, uri.toString(), name) {
+            it.copy(
+                positionSeconds = timeline.positionSeconds,
+                durationSeconds = timeline.durationSeconds ?: it.durationSeconds,
+                completed = false,
+            )
+        }
+    }
+
+    /** Watched to the end: the next opening starts over, and the list shows it as finished. */
+    private fun markWatched() {
+        val (uri, name) = acceptedMedia ?: return
+        val key = currentKey ?: return
+        controller.deleteWatchLater()
+        val duration = controller.timeline().durationSeconds
+        library?.update(key, uri.toString(), name) {
+            it.copy(
+                positionSeconds = duration ?: it.positionSeconds,
+                durationSeconds = duration ?: it.durationSeconds,
+                completed = true,
+            )
+        }
+    }
+
+    private fun publishRecent() {
+        mutableRecent.value = library?.recent().orEmpty()
+    }
+
+    fun openRecent(media: RecentMedia) {
+        openMedia(Uri.parse(media.uri), media.name, media.persistentAccess, knownKey = media.key)
+    }
+
+    fun removeRecent(key: String) {
+        library?.remove(key)
+        publishRecent()
+    }
+
+    /** Leaves the player for the home screen; the engine keeps the file paused until the next opening. */
+    fun closeMedia() {
+        val status = controller.playbackStatus()
+        if (status == PlaybackStatus.Playing || status == PlaybackStatus.Paused) persistProgress()
+        preparationJob?.cancel()
+        sidecarJob?.cancel()
+        rescanJob?.cancel()
+        encodingJob?.cancel()
+        ++mediaGeneration
+        audioFocus.onUserPaused()
+        controller.setPaused(true)
+        audioFocus.abandonFocus()
+        closeSmb()
+        pendingMedia = null
+        acceptedMedia = null
+        preparedUri = null
+        localMedia = null
+        currentKey = null
+        mutableTimeline.value = PlaybackTimeline()
+        mutableControlError.value = null
+        mutableMediaInfo.value = null
+        mutableState.value = PlaybackState.Empty
+        publishRecent()
+    }
+
+    fun setSpeed(speed: Double) {
+        if (!speed.isFinite()) return
+        val value = speed.coerceIn(0.25, 4.0)
+        if (controller.setOption("speed", decimal(value))) mutableOptions.value = mutableOptions.value.copy(speed = value)
+        else mutableControlError.value = "배속을 바꿀 수 없습니다"
+    }
+
+    fun setVolume(percent: Int) {
+        val value = percent.coerceIn(0, 200)
+        if (controller.setOption("volume", value.toString())) mutableOptions.value = mutableOptions.value.copy(volume = value)
+        else mutableControlError.value = "볼륨을 바꿀 수 없습니다"
+    }
+
+    /** Rounded to 50 ms steps within ±1 s, so repeated ±50 ms taps never drift or produce exponent notation. */
+    fun setAudioDelay(seconds: Double) {
+        if (!seconds.isFinite()) return
+        val value = ((seconds.coerceIn(-1.0, 1.0) * 20).roundToInt() / 20.0).let { if (it == 0.0) 0.0 else it }
+        if (controller.setOption("audio-delay", decimal(value))) {
+            mutableOptions.value = mutableOptions.value.copy(audioDelay = value)
+        } else {
+            mutableControlError.value = "오디오 싱크를 바꿀 수 없습니다"
+        }
+    }
+
+    fun setFit(fit: VideoFit) {
+        if (!applyFit(fit)) {
+            mutableControlError.value = "화면 비율을 바꿀 수 없습니다"
+            return
+        }
+        mutableOptions.value = mutableOptions.value.copy(fit = fit)
+        val (uri, name) = acceptedMedia ?: return
+        val key = currentKey ?: return
+        library?.update(key, uri.toString(), name) { it.copy(settings = it.settings.copy(fit = fit)) }
+    }
+
+    fun cycleFit() {
+        val fits = VideoFit.entries
+        setFit(fits[(mutableOptions.value.fit.ordinal + 1) % fits.size])
+    }
+
+    private fun applyFit(fit: VideoFit): Boolean =
+        controller.setOption("panscan", if (fit == VideoFit.Fill) "1" else "0") &&
+            controller.setOption("keepaspect", if (fit == VideoFit.Stretch) "no" else "yes")
+
+    fun selectAudioTrack(id: Long) {
+        if (controller.selectTrack("audio", id)) subtitles.refreshTracks()
+        else mutableControlError.value = "오디오 트랙을 바꿀 수 없습니다"
+    }
+
+    fun toggleSubtitles() {
+        if (!isPlayable()) return
+        encodingJob?.cancel()
+        mutableControlError.value = when {
+            tracks.value.none { it.type == "sub" } -> "자막이 없습니다"
+            !subtitles.toggle() -> "자막을 바꿀 수 없습니다"
+            else -> null
+        }
+    }
+
+    /** Polled while the inspector's info tab is visible. */
+    fun refreshMediaInfo() {
+        val (uri, _) = acceptedMedia ?: run { mutableMediaInfo.value = null; return }
+        if (!isPlayable()) return
+        val decoder = controller.property("hwdec-current")
+        mutableMediaInfo.value = MediaInfo(
+            decoder = decoder,
+            // Unavailable (null) means the decoder is not up yet, not software decoding.
+            softwareDecoding = decoder == "no",
+            videoFormat = controller.property("video-format"),
+            width = controller.property("width")?.toIntOrNull(),
+            height = controller.property("height")?.toIntOrNull(),
+            fps = listOf("container-fps", "estimated-vf-fps").firstNotNullOfOrNull { name ->
+                controller.property(name)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+            },
+            pixelFormat = controller.property("video-params/pixelformat"),
+            source = when (uri.scheme) {
+                "smb" -> "SMB"
+                "content", "file" -> "로컬"
+                else -> "네트워크"
+            },
+            cacheSeconds = controller.property("demuxer-cache-duration")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 },
+        )
+    }
+
+    fun dismissControlError() {
+        mutableControlError.value = null
+    }
+
+    private fun decimal(value: Double) = String.format(Locale.US, "%.2f", value)
 
     fun pauseForBecomingNoisy() {
         audioFocus.onUserPaused()

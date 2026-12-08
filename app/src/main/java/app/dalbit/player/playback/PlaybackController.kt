@@ -24,6 +24,10 @@ interface PlaybackController {
     fun reloadSubtitle(id: Long): Boolean = false
     fun setOption(name: String, value: String): Boolean = false
     fun saveWatchLater(): Boolean = false
+    /** Forgets the saved resume state of the current file (e.g. after it was watched to the end). */
+    fun deleteWatchLater(): Boolean = false
+    /** An engine property as mpv formats it, or null when unavailable. */
+    fun property(name: String): String? = null
     fun setSubtitlePosition(position: Int): Boolean = setOption("sub-pos", position.toString())
 }
 

@@ -3,6 +3,7 @@ package app.dalbit.player.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,11 +14,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dalbit.player.playback.PlaybackTimeline
+import app.dalbit.player.playback.VideoFit
 
 object IinaOscCapsule {
     /**
@@ -50,12 +53,6 @@ object IinaOscCapsule {
     }
 }
 
-enum class AspectMode(val label: String) {
-    Fit("Fit"),
-    Fill("Fill"),
-    Stretch("16:9")
-}
-
 @Composable
 fun IinaOscCapsule(
     playing: Boolean,
@@ -64,8 +61,8 @@ fun IinaOscCapsule(
     onSeekTo: (Double) -> Unit,
     onSeekRelative: (Double) -> Unit,
     onDragging: (Boolean) -> Unit,
-    aspectMode: AspectMode = AspectMode.Fit,
-    onCycleAspect: () -> Unit = {},
+    fitLabel: String = VideoFit.Fit.label,
+    onCycleFit: () -> Unit = {},
     subtitlesEnabled: Boolean = true,
     onToggleSubtitles: () -> Unit = {},
     onOpenInspector: () -> Unit = {},
@@ -81,6 +78,8 @@ fun IinaOscCapsule(
             .clip(capsuleShape)
             .background(Color(0xCC16161A))
             .border(width = 1.dp, color = Color(0x24FFFFFF), shape = capsuleShape)
+            // Keep taps on the capsule from reaching the gesture overlay behind it.
+            .pointerInput(Unit) { detectTapGestures { } }
             .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
         Column(
@@ -102,11 +101,11 @@ fun IinaOscCapsule(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color(0x26FFFFFF))
-                            .clickable(onClick = onCycleAspect)
+                            .clickable(onClick = onCycleFit)
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = aspectMode.label,
+                            text = fitLabel,
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium

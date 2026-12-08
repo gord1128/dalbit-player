@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,10 +17,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.dalbit.player.playback.MediaInfo
 import app.dalbit.player.playback.MediaTrack
 import app.dalbit.player.playback.ShaderPreset
 import app.dalbit.player.playback.SubtitleControls
 import app.dalbit.player.playback.SubtitleEncoding
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 enum class InspectorTab(val title: String) {
     Video("비디오"),
@@ -73,7 +82,7 @@ fun VideoTabContent(
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(0.75, 1.0, 1.25, 1.5, 2.0).forEach { speed ->
-                    ShaderChip("${speed}x", currentSpeed == speed) { onSelectSpeed(speed) }
+                    ShaderChip("${speed}x", abs(currentSpeed - speed) < 0.001) { onSelectSpeed(speed) }
                 }
             }
         }
@@ -111,7 +120,7 @@ fun AudioTabContent(
         item {
             Text("A-V 싱크 (오디오 딜레이)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
-            Text("${(audioDelaySeconds * 1000).toInt()} ms", color = Color.LightGray, fontSize = 12.sp)
+            Text("${(audioDelaySeconds * 1000).roundToInt()} ms", color = Color.LightGray, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onAudioDelayChange(audioDelaySeconds - 0.05) }) { Text("-50ms") }
                 Button(onClick = { onAudioDelayChange(0.0) }) { Text("0ms") }
@@ -212,21 +221,60 @@ fun SubtitlesTabContent(
 fun InfoTabContent(
     mediaUri: String?,
     displayName: String?,
-    bufferBytes: Long = 0L,
+    mediaInfo: MediaInfo? = null,
+    onRefreshMediaInfo: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    // The engine only reports stream facts on request; refresh while this tab is visible and the app is started.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                onRefreshMediaInfo()
+                delay(1000)
+            }
+        }
+    }
+
+    val resolution = mediaInfo?.let { info ->
+        if (info.width != null && info.height != null) "${info.width}×${info.height}" else null
+    } ?: "-"
+    val fps = mediaInfo?.fps?.let { String.format(java.util.Locale.US, "%.3f", it) } ?: "-"
+    val cache = mediaInfo?.cacheSeconds?.let { String.format(java.util.Locale.US, "%.1f초", it) } ?: "-"
+
     Column(
-        modifier = modifier.fillMaxSize().padding(16.dp),
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("미디어 스트림 정보", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
 
-        InfoItem("파일명", displayName ?: "없음")
-        InfoItem("경로", mediaUri ?: "없음")
-        InfoItem("렌더러 코어", "libmpv (gpu-next + mediacodec-copy)")
-        InfoItem("스트리밍 프로토콜", "Local HTTP Range Proxy (smbj)")
-        InfoItem("스트리밍 버퍼", "${bufferBytes / 1024} KB")
-        InfoItem("타겟 디바이스", "Galaxy Tab S8 (Snapdragon 8 Gen 1)")
+        if (mediaInfo?.softwareDecoding == true) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0x33FF6B4A))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("SW 디코딩", color = Color(0xFFFFB4A0), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "하드웨어 디코더가 이 형식을 지원하지 않아 CPU로 디코딩 중",
+                    color = Color.LightGray,
+                    fontSize = 11.sp,
+                )
+            }
+        }
+
+        InfoItem("파일명", displayName ?: "-")
+        InfoItem("경로", mediaUri ?: "-")
+        InfoItem("출처", mediaInfo?.source ?: "-")
+        InfoItem("디코더", mediaInfo?.decoder ?: "확인 중")
+        InfoItem("코덱", mediaInfo?.videoFormat ?: "-")
+        InfoItem("해상도", resolution)
+        InfoItem("프레임", fps)
+        InfoItem("픽셀 형식", mediaInfo?.pixelFormat ?: "-")
+        InfoItem("버퍼", cache)
     }
 }
 

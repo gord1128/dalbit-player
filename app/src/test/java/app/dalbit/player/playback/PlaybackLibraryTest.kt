@@ -26,7 +26,7 @@ class PlaybackLibraryTest {
                 "uri:content://s/1" to SubtitleStyle(delay = 1.5, encoding = SubtitleEncoding.Korean),
             ),
         )
-        val media = RecentMedia(uri = "content://v/1", name = "a.mkv", settings = settings)
+        val media = RecentMedia(key = "content://v/1", uri = "content://v/1", name = "a.mkv", settings = settings)
 
         PlaybackLibrary(context).save(media)
 
@@ -41,6 +41,7 @@ class PlaybackLibraryTest {
         repeat(305) { index ->
             library.save(
                 RecentMedia(
+                    key = "content://v/$index",
                     uri = "content://v/$index",
                     name = "video$index.mkv",
                     updatedAt = 1_000L + index,

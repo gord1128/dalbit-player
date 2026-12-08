@@ -1,37 +1,42 @@
 package app.dalbit.player.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.dalbit.player.R
+import app.dalbit.player.playback.MediaInfo
+import app.dalbit.player.playback.MediaTrack
+import app.dalbit.player.playback.PlaybackOptions
 import app.dalbit.player.playback.PlaybackState
 import app.dalbit.player.playback.PlaybackTimeline
+import app.dalbit.player.playback.RecentMedia
 import app.dalbit.player.ui.components.IinaOscCapsule
 import app.dalbit.player.ui.gestures.PlayerGestureOverlay
 import app.dalbit.player.ui.gestures.handleKeyEvent
 import kotlinx.coroutines.delay
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 
 
 @Composable
@@ -39,23 +44,38 @@ fun HomeScreen(
     state: PlaybackState,
     onOpenVideo: () -> Unit,
     modifier: Modifier = Modifier,
+    onCloseMedia: () -> Unit = {},
+    recent: List<RecentMedia> = emptyList(),
+    onOpenRecent: (RecentMedia) -> Unit = {},
+    onRemoveRecent: (String) -> Unit = {},
+    options: PlaybackOptions = PlaybackOptions(),
+    mediaInfo: MediaInfo? = null,
+    onRefreshMediaInfo: () -> Unit = {},
     onTogglePlayback: () -> Unit = {},
     timeline: PlaybackTimeline = PlaybackTimeline(),
     onSeekTo: (Double) -> Unit = {},
     onReplay: () -> Unit = {},
     controlError: String? = null,
+    onDismissError: () -> Unit = {},
     onSubtitlePositionChange: (Int) -> Unit = {},
     onOpenInspector: () -> Unit = {},
     onToggleFullscreen: () -> Unit = {},
     onToggleSubtitles: () -> Unit = {},
+    onCycleFit: () -> Unit = {},
     onBrightnessChange: (Float) -> Unit = {},
     onVolumeChange: (Float) -> Unit = {},
+    currentVolume: () -> Float = { 1.0f },
     onVolumeRelative: (Float) -> Unit = {},
     currentShader: app.dalbit.player.playback.ShaderPreset = app.dalbit.player.playback.ShaderPreset.None,
     onSelectShader: (app.dalbit.player.playback.ShaderPreset) -> Unit = {},
     debandEnabled: Boolean = false,
     onToggleDeband: (Boolean) -> Unit = {},
-    subTracks: List<app.dalbit.player.playback.MediaTrack> = emptyList(),
+    onSelectSpeed: (Double) -> Unit = {},
+    onAudioDelayChange: (Double) -> Unit = {},
+    onVolumePercentChange: (Int) -> Unit = {},
+    audioTracks: List<MediaTrack> = emptyList(),
+    onSelectAudioTrack: (Long) -> Unit = {},
+    subTracks: List<MediaTrack> = emptyList(),
     onSelectSubTrack: (Long?) -> Unit = {},
     onOpenSubtitle: () -> Unit = {},
     subtitleFolderAccess: Boolean = true,
@@ -66,6 +86,7 @@ fun HomeScreen(
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
+    val failed = state as? PlaybackState.Failed
     val mediaKey = ready?.uri ?: ended?.uri
     var controlsVisible by remember(mediaKey) { mutableStateOf(true) }
     var dragging by remember(mediaKey) { mutableStateOf(false) }
@@ -86,11 +107,22 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(controlError) {
+        if (controlError != null) {
+            delay(3000)
+            onDismissError()
+        }
+    }
+
     var inspectorOpen by remember(mediaKey) { mutableStateOf(false) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var oscOuterHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val clearancePx = with(density) { 12.dp.roundToPx() }
+
+    BackHandler(enabled = state != PlaybackState.Empty) {
+        if (inspectorOpen) inspectorOpen = false else onCloseMedia()
+    }
 
     val capsuleActuallyVisible = mediaKey != null && (controlsVisible || ready?.isPlaying != true || accessible)
 
@@ -151,7 +183,6 @@ fun HomeScreen(
     }.focusRequester(focusRequester).focusable()) {
         if (mediaKey != null) {
             var screenBrightness by remember { mutableFloatStateOf(0.7f) }
-            var screenVolume by remember { mutableFloatStateOf(1.0f) }
 
             PlayerGestureOverlay(
                 onSingleTap = {
@@ -178,12 +209,9 @@ fun HomeScreen(
                     screenBrightness = b
                     onBrightnessChange(b)
                 },
-                onVolumeChange = { v ->
-                    screenVolume = v
-                    onVolumeChange(v)
-                },
+                onVolumeChange = onVolumeChange,
                 currentBrightness = screenBrightness,
-                currentVolume = screenVolume,
+                currentVolume = currentVolume,
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = if (controlsVisible) "재생 조작 숨기기" else "재생 조작 표시" }
             )
             if (capsuleActuallyVisible) {
@@ -206,6 +234,10 @@ fun HomeScreen(
                             onSeekTo(target)
                         },
                         onDragging = { dragging = it; interact() },
+                        fitLabel = options.fit.label,
+                        onCycleFit = { interact(); onCycleFit() },
+                        subtitlesEnabled = subTracks.any { it.selected },
+                        onToggleSubtitles = { interact(); onToggleSubtitles() },
                         onOpenInspector = { interact(); inspectorOpen = !inspectorOpen },
                     )
                 }
@@ -218,6 +250,15 @@ fun HomeScreen(
                 debandEnabled = debandEnabled,
                 onToggleDeband = onToggleDeband,
                 onClose = { inspectorOpen = false; interact() },
+                currentSpeed = options.speed,
+                onSelectSpeed = onSelectSpeed,
+                audioTracks = audioTracks,
+                selectedAudioTrackId = audioTracks.firstOrNull { it.selected }?.id,
+                onSelectAudioTrack = onSelectAudioTrack,
+                audioDelaySeconds = options.audioDelay,
+                onAudioDelayChange = onAudioDelayChange,
+                volumePercent = options.volume.coerceIn(100, 200),
+                onVolumePercentChange = onVolumePercentChange,
                 subTracks = subTracks,
                 selectedSubTrackId = subTracks.firstOrNull { it.selected }?.id,
                 onSelectSubTrack = onSelectSubTrack,
@@ -229,6 +270,8 @@ fun HomeScreen(
                 onSelectEncoding = onSelectEncoding,
                 displayName = ready?.displayName ?: ended?.displayName,
                 mediaUri = ready?.uri?.toString() ?: ended?.uri?.toString(),
+                mediaInfo = mediaInfo,
+                onRefreshMediaInfo = onRefreshMediaInfo,
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
         } else {
@@ -241,6 +284,20 @@ fun HomeScreen(
                     PlaybackState.Empty -> {
                         Text(stringResource(R.string.app_name), color = Color.White, style = MaterialTheme.typography.headlineMedium)
                         Button(onClick = onOpenVideo) { Text("영상 열기") }
+                        if (recent.isNotEmpty()) {
+                            LazyColumn(
+                                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(top = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                items(recent, key = { it.key }) { media ->
+                                    RecentRow(
+                                        media = media,
+                                        onOpen = { onOpenRecent(media) },
+                                        onRemove = { onRemoveRecent(media.key) },
+                                    )
+                                }
+                            }
+                        }
                     }
                     PlaybackState.Loading -> {
                         CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp))
@@ -248,84 +305,92 @@ fun HomeScreen(
                     }
                     is PlaybackState.Failed -> {
                         Text(state.message, color = Color.White)
-                        Button(onClick = onOpenVideo) { Text("다시 선택") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = onOpenVideo) { Text("다시 선택") }
+                            TextButton(onClick = onCloseMedia) { Text("처음으로", color = Color.LightGray) }
+                        }
                     }
                     else -> Unit
                 }
+            }
+        }
+
+        if (controlError != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .safeDrawingPadding()
+                    .padding(top = 16.dp)
+                    .widthIn(max = 420.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xE616161A))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text(controlError, color = Color.White, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
 }
 
 @Composable
-private fun PlaybackPanel(
-    title: String,
-    playing: Boolean,
-    ended: Boolean,
-    timeline: PlaybackTimeline,
-    onToggle: () -> Unit,
+private fun RecentRow(
+    media: RecentMedia,
     onOpen: () -> Unit,
-    onSeek: (Double) -> Unit,
-    onDragging: (Boolean) -> Unit,
-    error: String?,
-    modifier: Modifier,
+    onRemove: () -> Unit,
 ) {
-    var preview by remember(title) { mutableStateOf<Double?>(null) }
-    val duration = timeline.durationSeconds ?: 0.0
-    val position = preview ?: timeline.positionSeconds
-    Surface(
-        modifier = modifier.widthIn(max = 520.dp).fillMaxWidth()
-            .pointerInput(Unit) { detectTapGestures(onTap = {}) },
-        color = Color(0xE6222428),
-        contentColor = Color.White,
-        shape = RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp,
-        shadowElevation = 12.dp,
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x14FFFFFF))
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge, color = Color(0xFFCED0D5))
-                TextButton(onClick = onOpen) { Text("열기", color = Color.White) }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { onSeek((timeline.positionSeconds - 10).coerceAtLeast(0.0)) }, enabled = timeline.canSeek,
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text("−10초") }
-                FilledTonalButton(onClick = onToggle, modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White, contentColor = Color.Black)) {
-                    Text(if (ended) "다시 재생" else if (playing) "일시정지" else "재생")
-                }
-                TextButton(onClick = { onSeek(timeline.positionSeconds + 10) }, enabled = timeline.canSeek,
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) { Text("+10초") }
-            }
-            Slider(
-                value = if (duration > 0) (position / duration).toFloat().coerceIn(0f, 1f) else 0f,
-                onValueChange = { preview = it * duration; onDragging(true) },
-                onValueChangeFinished = { preview?.let(onSeek); preview = null; onDragging(false) },
-                enabled = timeline.canSeek,
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "재생 위치" },
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.2f)),
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = media.name,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(playbackTime(position), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
-                Text(if (ended) "재생 완료" else if (playing) "재생 중" else "일시정지됨",
-                    style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
-                Text(timeline.durationSeconds?.let(::playbackTime) ?: "--:--",
-                    style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+            val watched = android.text.format.DateUtils.getRelativeTimeSpanString(
+                media.updatedAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
+            )
+            val duration = media.durationSeconds
+            if (!media.completed && duration != null && duration > 0.0) {
+                LinearProgressIndicator(
+                    progress = { (media.positionSeconds / duration).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.2f),
+                )
             }
-            if (error != null) Text(error, color = Color(0xFFFFC8C8), style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(top = 8.dp))
-            Spacer(Modifier.height(8.dp))
+            val progress = when {
+                media.completed -> "다 봄"
+                duration != null && duration > 0.0 ->
+                    "${IinaOscCapsule.formatTime(media.positionSeconds)} / ${IinaOscCapsule.formatTime(duration)}"
+                else -> null
+            }
+            Text(
+                text = listOfNotNull(progress, watched.toString()).joinToString(" · "),
+                color = Color.LightGray,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onRemove)
+                .semantics { contentDescription = "목록에서 빼기" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("✕", color = Color.LightGray, style = MaterialTheme.typography.labelMedium)
         }
     }
-}
-
-private fun playbackTime(seconds: Double): String {
-    val total = if (seconds.isFinite()) seconds.coerceAtLeast(0.0).toLong() else 0L
-    val minutes = (total / 60) % 60
-    val remainder = total % 60
-    return if (total >= 3600) "%d:%02d:%02d".format(total / 3600, minutes, remainder)
-    else "%02d:%02d".format(minutes, remainder)
 }

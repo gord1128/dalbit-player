@@ -232,11 +232,14 @@ Java_app_dalbit_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject)
     mpv_set_option_string(mpv, "vo", "gpu-next");
     mpv_set_option_string(mpv, "hwdec", "mediacodec-copy");
     mpv_set_option_string(mpv, "keep-open", "yes");
+    // mpv defaults volume-max to 130; the UI amplifies up to 200.
+    mpv_set_option_string(mpv, "volume-max", "200");
     if (watch_later_directory.empty() || config_directory.empty() ||
         // libmpv defaults to config=no, which hides ~~/fonts.conf and ~~/fonts from libass.
         mpv_set_option_string(mpv, "config", "yes") < 0 ||
         mpv_set_option_string(mpv, "config-dir", config_directory.c_str()) < 0 ||
-        mpv_set_option_string(mpv, "save-position-on-quit", "yes") < 0 ||
+        // The app decides when to write watch-later data, so mpv must not save on quit.
+        mpv_set_option_string(mpv, "save-position-on-quit", "no") < 0 ||
         mpv_set_option_string(mpv, "resume-playback", "yes") < 0 ||
         mpv_set_option_string(mpv, "watch-later-directory", watch_later_directory.c_str()) < 0 ||
         mpv_set_option_string(mpv, "watch-later-options", "start,aid,volume,audio-delay") < 0) {
@@ -244,8 +247,8 @@ Java_app_dalbit_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject)
         return JNI_FALSE;
     }
     mpv_set_option_string(mpv, "audio-buffer", "0.2");
-    // The mpv instance is reused across files; a subtitle choice (e.g. off) must not leak into the next one.
-    mpv_set_option_string(mpv, "reset-on-next-file", "sid");
+    // The mpv instance is reused across files; track choices and per-file values must not leak into a file that has no watch-later data.
+    mpv_set_option_string(mpv, "reset-on-next-file", "sid,aid,volume,audio-delay");
     // Text subtitles sit low; HomeScreen lifts every subtitle above the controls with sub-pos.
     mpv_set_option_string(mpv, "sub-margin-y", "20");
     if (!surface_size.empty() &&
@@ -327,6 +330,14 @@ Java_app_dalbit_player_playback_NativeMpv_nativeSaveWatchLater(JNIEnv*, jobject)
     std::lock_guard<std::mutex> lock(mpv_mutex);
     if (!initialized()) return JNI_FALSE;
     const char* command[] = {"write-watch-later-config", nullptr};
+    return mpv_command(mpv, command) >= 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_dalbit_player_playback_NativeMpv_nativeDeleteWatchLater(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(mpv_mutex);
+    if (!initialized()) return JNI_FALSE;
+    const char* command[] = {"delete-watch-later-config", nullptr};
     return mpv_command(mpv, command) >= 0 ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -584,6 +595,13 @@ bool allowed_option(const std::string& name, const std::string& value) {
     if (value[0] == '-') number = -number;
     return digit && std::isfinite(number) && number >= minimum && number <= maximum;
 }
+// Read-only properties the UI may query; anything else stays unavailable to Kotlin.
+bool allowed_property(const std::string& name) {
+    return name == "speed" || name == "volume" || name == "audio-delay" ||
+        name == "hwdec-current" || name == "video-format" || name == "width" ||
+        name == "height" || name == "container-fps" || name == "estimated-vf-fps" ||
+        name == "video-params/pixelformat" || name == "demuxer-cache-duration";
+}
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
@@ -617,6 +635,29 @@ Java_app_dalbit_player_playback_NativeMpv_nativeTracks(JNIEnv* env, jobject) {
     auto result = env->NewByteArray(static_cast<jsize>(json.size()));
     if (result) env->SetByteArrayRegion(result, 0, static_cast<jsize>(json.size()),
         reinterpret_cast<const jbyte*>(json.data()));
+    return result;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_dalbit_player_playback_NativeMpv_nativeGetProperty(JNIEnv* env, jobject, jstring name) {
+    std::lock_guard<std::mutex> lock(mpv_mutex);
+    if (!initialized() || name == nullptr) return nullptr;
+    const char* value = env->GetStringUTFChars(name, nullptr);
+    if (value == nullptr) return nullptr;
+    const std::string property(value);
+    env->ReleaseStringUTFChars(name, value);
+    if (!allowed_property(property)) return nullptr;
+    char* text = mpv_get_property_string(mpv, property.c_str());
+    if (text == nullptr) return nullptr;
+    const size_t length = std::strlen(text);
+    jbyteArray result = nullptr;
+    // ByteArray uses real UTF-8; NewStringUTF would corrupt supplementary Unicode.
+    if (length <= static_cast<size_t>(INT32_MAX)) {
+        result = env->NewByteArray(static_cast<jsize>(length));
+        if (result) env->SetByteArrayRegion(result, 0, static_cast<jsize>(length),
+            reinterpret_cast<const jbyte*>(text));
+    }
+    mpv_free(text);
     return result;
 }
 

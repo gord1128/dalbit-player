@@ -23,6 +23,7 @@ fun DalbitApp(
     onBrightnessChange: (Float) -> Unit = {},
     onVolumeChange: (Float) -> Unit = {},
     onVolumeRelative: (Float) -> Unit = {},
+    currentVolume: () -> Float = { 1.0f },
 ) {
     val shader by viewModel.shader.collectAsState()
     val deband by viewModel.deband.collectAsState()
@@ -32,6 +33,9 @@ fun DalbitApp(
     val tracks by viewModel.tracks.collectAsState()
     val subtitleFolderAccess by viewModel.subtitleFolderAccess.collectAsState()
     val subtitleControls by viewModel.subtitleControls.collectAsState()
+    val options by viewModel.options.collectAsState()
+    val mediaInfo by viewModel.mediaInfo.collectAsState()
+    val recent by viewModel.recent.collectAsState()
 
     MaterialTheme {
         Box(Modifier.fillMaxSize()) {
@@ -43,21 +47,37 @@ fun DalbitApp(
             )
             HomeScreen(
                 state = state,
+                options = options,
+                mediaInfo = mediaInfo,
+                recent = recent,
+                onOpenVideo = onOpenVideo,
+                onCloseMedia = viewModel::closeMedia,
+                onOpenRecent = viewModel::openRecent,
+                onRemoveRecent = viewModel::removeRecent,
                 currentShader = shader,
                 onSelectShader = viewModel::selectShader,
                 debandEnabled = deband,
                 onToggleDeband = viewModel::setDeband,
-                onOpenVideo = onOpenVideo,
                 onTogglePlayback = viewModel::togglePlayback,
                 timeline = timeline,
                 onSeekTo = viewModel::seekTo,
                 onReplay = viewModel::replay,
                 controlError = controlError,
+                onDismissError = viewModel::dismissControlError,
                 onSubtitlePositionChange = viewModel::setSubtitlePosition,
                 onToggleFullscreen = onToggleFullscreen,
+                onToggleSubtitles = viewModel::toggleSubtitles,
+                onCycleFit = viewModel::cycleFit,
                 onBrightnessChange = onBrightnessChange,
                 onVolumeChange = onVolumeChange,
+                currentVolume = currentVolume,
                 onVolumeRelative = onVolumeRelative,
+                onSelectSpeed = viewModel::setSpeed,
+                onAudioDelayChange = viewModel::setAudioDelay,
+                onVolumePercentChange = viewModel::setVolume,
+                onRefreshMediaInfo = viewModel::refreshMediaInfo,
+                audioTracks = tracks.filter { it.type == "audio" },
+                onSelectAudioTrack = viewModel::selectAudioTrack,
                 subTracks = tracks.filter { it.type == "sub" },
                 onSelectSubTrack = viewModel::selectSubtitleTrack,
                 onOpenSubtitle = onOpenSubtitle,
