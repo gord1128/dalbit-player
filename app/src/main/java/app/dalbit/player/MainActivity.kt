@@ -55,6 +55,8 @@ import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -192,7 +194,11 @@ class MainActivity : ComponentActivity() {
         hostToken = viewModel.bindHost()
         mediaSession = PlayerMediaSession(this, mediaSessionCallbacks)
         inPip.value = isInPictureInPictureMode
-        addOnPictureInPictureModeChangedListener { info -> inPip.value = info.isInPictureInPictureMode }
+        addOnPictureInPictureModeChangedListener { info ->
+            inPip.value = info.isInPictureInPictureMode
+            // The state collector skips bar changes made while in PiP, so leaving PiP resyncs them.
+            if (!info.isInPictureInPictureMode) setSystemBarsVisible(!viewModel.state.value.isPlayerScreen())
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -207,6 +213,18 @@ class MainActivity : ComponentActivity() {
                     if (state == PlaybackState.Empty) restoreWindowBrightness()
                     updatePipParams()
                 }
+            }
+        }
+
+        // System bars stay hidden only while a video screen is up; the home screen and picture-in-picture keep them.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.state
+                    .map { it.isPlayerScreen() }
+                    .distinctUntilChanged()
+                    .collect { onPlayerScreen ->
+                        if (!isInPictureInPictureMode) setSystemBarsVisible(!onPlayerScreen)
+                    }
             }
         }
 
@@ -288,17 +306,35 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toggleFullscreen() {
-        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         // Root-window insets rather than a decorView listener: a listener there bypasses DecorView's own handling.
         val isFullscreen =
             ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.systemBars()) == false
-        if (isFullscreen) {
+        setSystemBarsVisible(isFullscreen)
+    }
+
+    private fun setSystemBarsVisible(visible: Boolean) {
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (visible) {
             insetsController.show(WindowInsetsCompat.Type.systemBars())
         } else {
             insetsController.hide(WindowInsetsCompat.Type.systemBars())
-            insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // The notification shade or a PiP return can bring the bars back while a video screen stays up.
+        if (hasFocus && !isInPictureInPictureMode && ::viewModel.isInitialized &&
+            viewModel.state.value.isPlayerScreen()
+        ) {
+            setSystemBarsVisible(false)
+        }
+    }
+
+    /** Loading, Ready and Ended are the video screens; Empty and Failed are the home side. */
+    private fun PlaybackState.isPlayerScreen(): Boolean =
+        this is PlaybackState.Loading || this is PlaybackState.Ready || this is PlaybackState.Ended
 
     private fun setScreenBrightness(brightness: Float) {
         val lp = window.attributes

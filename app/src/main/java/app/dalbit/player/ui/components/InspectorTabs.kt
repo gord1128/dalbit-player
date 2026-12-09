@@ -132,7 +132,7 @@ fun AudioTabContent(
             Text("볼륨 증폭 ($volumePercent%)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Slider(
                 value = volumePercent.toFloat(),
-                onValueChange = { onVolumePercentChange(it.toInt()) },
+                onValueChange = { onVolumePercentChange(it.roundToInt()) },
                 valueRange = 100f..200f
             )
         }
@@ -269,7 +269,7 @@ fun InfoTabContent(
         InfoItem("파일명", displayName ?: "-")
         InfoItem("경로", mediaUri ?: "-")
         InfoItem("출처", mediaInfo?.source ?: "-")
-        InfoItem("디코더", mediaInfo?.decoder ?: "확인 중")
+        InfoItem("디코더", mediaInfo?.decoder?.let { if (it == "no") "소프트웨어(CPU)" else it } ?: "확인 중")
         InfoItem("코덱", mediaInfo?.videoFormat ?: "-")
         InfoItem("해상도", resolution)
         InfoItem("프레임", fps)
