@@ -23,5 +23,3 @@ git -C native/vendor/mpv-android checkout 3018d47277d5b3ca02acdd96466f261c1d23ee
 ## 라이선스
 
 달빛은 GNU General Public License v3.0 이상(GPL-3.0-or-later)으로 배포됩니다. 소스 코드는 <https://github.com/gord1128/dalbit-player>에 있습니다. 전문은 [`LICENSE`](LICENSE), 포함된 구성 요소와 대응 소스 안내는 [`NOTICE.md`](NOTICE.md)에 있습니다. 앱 안에서는 **설정 → 정보 → 오픈소스 라이선스** 화면에서 같은 목록과 원문을 볼 수 있습니다.
-
-`docs/`는 개발 기록이며 사용자 문서가 아닙니다.
