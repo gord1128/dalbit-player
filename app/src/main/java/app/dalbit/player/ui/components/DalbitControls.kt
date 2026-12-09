@@ -4,6 +4,8 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,8 +40,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.dalbit.player.R
 import app.dalbit.player.ui.theme.DalbitTheme
 
@@ -107,7 +113,36 @@ fun SecondaryPillButton(
 fun DangerPillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
     Pill(text, onClick, MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError, modifier, null, enabled)
 
-/** Floating button over video (skip, unlock): dark capsule with a bright edge. */
+/**
+ * The opening skip offer, after the streaming players (Netflix, Laftel): a squared box at the
+ * screen's lower right, dark translucent fill with a light 1dp edge and white text. Pressing it
+ * fills it white, the same inversion a focused TV button gets.
+ */
+@Composable
+fun SkipButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = modifier
+            .sizeIn(minHeight = 48.dp)
+            .clip(shape)
+            .background(if (pressed) DalbitTheme.colors.onGlassPrimary else DalbitTheme.colors.glassChip)
+            .border(1.dp, DalbitTheme.colors.onGlassSecondary, shape)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 22.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = if (pressed) DalbitTheme.colors.glassDrawer else DalbitTheme.colors.onGlassPrimary,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+        )
+    }
+}
+
+/** Floating button over video (unlock): dark capsule with a bright edge. */
 @Composable
 fun OverlayPillButton(
     text: String,

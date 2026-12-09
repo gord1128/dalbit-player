@@ -293,7 +293,8 @@ components:
 - **Primary (`PrimaryPillButton`):** `inverse-surface` 배경, `inverse-on-surface` 텍스트, 완전한 알약 형태, 최소 높이 `48dp`. 한 화면이나 대화 상자의 가장 중요한 행동 하나에만 쓴다.
 - **Secondary (`SecondaryPillButton`):** `glass-fill` 반투명 배경, `on-glass-primary` 텍스트, 완전한 알약 형태.
 - **Danger (`DangerPillButton`):** `error` 배경, `on-error` 텍스트, 삭제 확인 대화 상자 전용이다.
-- **Overlay (`OverlayPillButton`):** `glass-capsule` 배경 + `1dp` 밝은 테두리(`rgba(255, 255, 255, 0.28)`), 건너뛰기·잠금 해제 등 영상 위 플로팅 버튼 전용이다.
+- **Overlay (`OverlayPillButton`):** `glass-capsule` 배경 + `1dp` 밝은 테두리(`rgba(255, 255, 255, 0.28)`), 잠금 해제처럼 영상 위에 떠 있는 버튼 전용이다.
+- **Skip (`SkipButton`):** 오프닝 건너뛰기 전용. 넷플릭스·라프텔처럼 모서리 `6dp`의 각진 상자를 쓴다. `glass-chip` 배경, `1dp` `on-glass-secondary` 테두리, 흰 글자 15sp SemiBold, 아이콘 없음, 최소 높이 `48dp`. 누르면 흰 배경에 어두운 글자로 뒤집힌다. 위치는 화면 오른쪽 아래(오른쪽 `40dp`)이고, 조작 판이 보이면 판 위로 올라간다.
 - **Icon (`DalbitIconButton`):** 배경 없는 `48dp` 원형 터치 영역 안에 `24dp` 벡터 아이콘을 배치하며 한국어 `contentDescription`을 필수로 둔다.
 
 ### Segmented Choice & Grouping

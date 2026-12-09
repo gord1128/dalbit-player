@@ -25,7 +25,6 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +45,7 @@ import app.dalbit.player.ui.components.ControlCapsule
 import app.dalbit.player.ui.components.DalbitIconButton
 import app.dalbit.player.ui.components.OverlayPillButton
 import app.dalbit.player.ui.components.PrimaryPillButton
+import app.dalbit.player.ui.components.SkipButton
 import app.dalbit.player.ui.gestures.PlayerGestureOverlay
 import app.dalbit.player.ui.gestures.handleKeyEvent
 import app.dalbit.player.ui.theme.DalbitTheme
@@ -215,9 +215,6 @@ fun HomeScreen(
     var oscOuterHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val clearancePx = with(density) { 12.dp.roundToPx() }
-    val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-    // The capsule is min(600 dp, window - 32 dp) and centered; the skip offer's right edge follows it.
-    val capsuleRightInset = if (windowWidth > 632.dp) (windowWidth - 600.dp) / 2f else 16.dp
 
     LaunchedEffect(locked) {
         if (locked) {
@@ -485,9 +482,9 @@ fun HomeScreen(
             // Kept through the fade-out, after the prompt itself is already null.
             var shownSkip by remember(mediaKey) { mutableStateOf<SkipTarget?>(null) }
             if (skip != null) shownSkip = skip
-            // One anchor, the panel's right edge: 16 dp above the panel, or 40 dp above the safe area
-            // when it is hidden. The capsule height is measured outside safeDrawingPadding, so it
-            // already includes the bottom inset. The chip glides between the two heights.
+            // The screen's lower right corner, as in streaming players: 40 dp above the safe area,
+            // rising to 16 dp above the panel while it is shown (its measured height already includes
+            // the bottom inset). The button glides between the two heights.
             val bottomInset = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
             val skipBottom by animateDpAsState(
                 if (oscOuterHeightPx > 0) with(density) { oscOuterHeightPx.toDp() } - 8.dp else bottomInset + 40.dp,
@@ -500,13 +497,9 @@ fun HomeScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
-                    .padding(end = capsuleRightInset, bottom = skipBottom),
+                    .padding(end = 40.dp, bottom = skipBottom),
             ) {
-                OverlayPillButton(
-                    text = shownSkip?.label.orEmpty(),
-                    onClick = onSkipOpening,
-                    trailingIcon = R.drawable.ic_skip_next,
-                )
+                SkipButton(text = shownSkip?.label.orEmpty(), onClick = onSkipOpening)
             }
 
             if (!inPip && !locked) app.dalbit.player.ui.components.QuickInspectorDrawer(
