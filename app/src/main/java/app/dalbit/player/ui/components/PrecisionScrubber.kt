@@ -7,27 +7,37 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.TimecodeStyle
 
+/**
+ * Timeline scrubber for the player panel: a 4 dp track, a white played span, a chapter tick per
+ * boundary in [chapterStarts], and a 2×14 dp playhead (widened while dragging).
+ */
 @Composable
 fun PrecisionScrubber(
     positionSeconds: Double,
     durationSeconds: Double,
     bufferPercent: Float = 0f,
+    chapterStarts: List<Double> = emptyList(),
     onSeek: (Double) -> Unit,
     onDragging: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -35,22 +45,82 @@ fun PrecisionScrubber(
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
     var hoverProgress by remember { mutableStateOf<Float?>(null) }
+    var dragSessionId by remember { mutableIntStateOf(0) }
     // Bubble width for edge clamping; the initial guess only covers the first frame.
     var previewWidth by remember { mutableStateOf(56.dp) }
 
+    val safePosition = if (positionSeconds.isFinite()) positionSeconds else 0.0
+    val safeDuration = if (durationSeconds.isFinite() && durationSeconds > 0.0) durationSeconds else 0.0
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentOnDragging by rememberUpdatedState(onDragging)
+    val currentSafeDuration by rememberUpdatedState(safeDuration)
+
+    fun endDrag(session: Int): Boolean {
+        if (isDragging && dragSessionId == session) {
+            isDragging = false
+            currentOnDragging(false)
+            return true
+        }
+        return false
+    }
+
+    DisposableEffect(safeDuration) {
+        onDispose {
+            if (isDragging) {
+                isDragging = false
+                currentOnDragging(false)
+            }
+        }
+    }
+
     val trackHeight by animateDpAsState(
-        targetValue = if (isDragging) 6.dp else 3.dp,
+        targetValue = if (isDragging) 6.dp else 4.dp,
         label = "trackHeight"
     )
 
-    val validDuration = if (durationSeconds > 0.0) durationSeconds else 1.0
-    val currentProgress = if (isDragging) dragProgress else (positionSeconds / validDuration).toFloat().coerceIn(0f, 1f)
+    val currentProgress = if (isDragging) {
+        dragProgress
+    } else if (safeDuration > 0.0) {
+        (safePosition / safeDuration).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val clampedPosition = if (safeDuration > 0.0) {
+        (currentProgress * safeDuration).coerceIn(0.0, safeDuration)
+    } else {
+        0.0
+    }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(24.dp)
-            .pointerInput(validDuration) {
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "재생 위치"
+                stateDescription = if (safeDuration > 0.0) {
+                    "${ControlCapsule.formatTime(clampedPosition)} / ${ControlCapsule.formatTime(safeDuration)}"
+                } else {
+                    ControlCapsule.formatTime(clampedPosition)
+                }
+                progressBarRangeInfo = if (safeDuration > 0.0) {
+                    ProgressBarRangeInfo(
+                        current = clampedPosition.toFloat(),
+                        range = 0f..safeDuration.toFloat(),
+                    )
+                } else {
+                    ProgressBarRangeInfo(current = 0f, range = 0f..0f)
+                }
+                setProgress { targetValue ->
+                    if (currentSafeDuration <= 0.0 || !targetValue.isFinite()) {
+                        false
+                    } else {
+                        val clamped = targetValue.toDouble().coerceIn(0.0, currentSafeDuration)
+                        currentOnSeek(clamped)
+                        true
+                    }
+                }
+            }
+            .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -70,32 +140,53 @@ fun PrecisionScrubber(
                     }
                 }
             }
-            .pointerInput(validDuration) {
+            .pointerInput(Unit) {
                 detectTapGestures { offset ->
-                    val fraction = (offset.x / size.width).coerceIn(0f, 1f)
-                    onSeek(fraction * validDuration)
+                    if (size.width > 0 && currentSafeDuration > 0.0) {
+                        val fraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        currentOnSeek(fraction * currentSafeDuration)
+                    }
                 }
             }
-            .pointerInput(validDuration) {
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        isDragging = true
-                        onDragging(true)
-                        dragProgress = (offset.x / size.width).coerceIn(0f, 1f)
-                    },
-                    onDragEnd = {
-                        isDragging = false
-                        onDragging(false)
-                        onSeek(dragProgress * validDuration)
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        onDragging(false)
-                    },
-                    onDrag = { change, _ ->
-                        dragProgress = (change.position.x / size.width).coerceIn(0f, 1f)
+            .pointerInput(safeDuration) {
+                var activeSession = 0
+                try {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            if (currentSafeDuration <= 0.0 || size.width <= 0) return@detectDragGestures
+                            val session = ++dragSessionId
+                            activeSession = session
+                            isDragging = true
+                            currentOnDragging(true)
+                            dragProgress = (offset.x / size.width).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            val session = activeSession
+                            activeSession = 0
+                            if (session != 0 && endDrag(session) && currentSafeDuration > 0.0) {
+                                currentOnSeek(dragProgress * currentSafeDuration)
+                            }
+                        },
+                        onDragCancel = {
+                            val session = activeSession
+                            activeSession = 0
+                            if (session != 0) {
+                                endDrag(session)
+                            }
+                        },
+                        onDrag = { change, _ ->
+                            if (activeSession != 0 && size.width > 0) {
+                                dragProgress = (change.position.x / size.width).coerceIn(0f, 1f)
+                            }
+                        }
+                    )
+                } finally {
+                    if (activeSession != 0) {
+                        val session = activeSession
+                        activeSession = 0
+                        endDrag(session)
                     }
-                )
+                }
             },
         contentAlignment = Alignment.CenterStart
     ) {
@@ -106,8 +197,8 @@ fun PrecisionScrubber(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(trackHeight)
-                .clip(RoundedCornerShape(3.dp))
-                .background(Color(0x33FFFFFF))
+                .clip(RoundedCornerShape(2.dp))
+                .background(DalbitTheme.colors.scrubberTrack)
         )
 
         // Buffer cache gauge
@@ -116,35 +207,59 @@ fun PrecisionScrubber(
                 modifier = Modifier
                     .width(width * bufferPercent.coerceIn(0f, 1f))
                     .height(trackHeight)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Color(0x4DFFFFFF))
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(DalbitTheme.colors.scrubberBuffer)
             )
         }
 
-        // Active playback progress
+        // Played span: white, never the accent color.
         Box(
             modifier = Modifier
                 .width(width * currentProgress)
                 .height(trackHeight)
-                .clip(RoundedCornerShape(3.dp))
-                .background(Color.White)
+                .clip(RoundedCornerShape(2.dp))
+                .background(DalbitTheme.colors.onGlassPrimary)
         )
 
-        // Scrubber thumb on drag
+        // A chapter boundary is a 2×10 dp tick above the track.
+        if (safeDuration > 0.0) {
+            chapterStarts.forEach { start ->
+                val fraction = (start / safeDuration).toFloat()
+                if (fraction > 0f && fraction < 1f) {
+                    Box(
+                        modifier = Modifier
+                            .offset(x = width * fraction - 1.dp)
+                            .width(2.dp)
+                            .height(10.dp)
+                            .background(DalbitTheme.colors.scrubberMarker)
+                    )
+                }
+            }
+        }
+
+        // Playhead: a 2×14 dp bar at rest, the previous enlarged thumb while dragging.
         if (isDragging) {
             Box(
                 modifier = Modifier
-                    .offset(x = (width * currentProgress) - 6.dp)
+                    .offset(x = width * currentProgress - 6.dp)
                     .size(12.dp)
                     .clip(CircleShape)
-                    .background(Color.White)
+                    .background(DalbitTheme.colors.onGlassPrimary)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .offset(x = width * currentProgress - 1.dp)
+                    .width(2.dp)
+                    .height(14.dp)
+                    .background(DalbitTheme.colors.onGlassPrimary)
             )
         }
 
         // Hover or Drag preview tooltip bubble
         val previewFraction = if (isDragging) dragProgress else hoverProgress
-        if (previewFraction != null) {
-            val previewSecs = previewFraction * validDuration
+        if (previewFraction != null && safeDuration > 0.0) {
+            val previewSecs = previewFraction * safeDuration
             val density = LocalDensity.current
             Box(
                 modifier = Modifier
@@ -154,15 +269,14 @@ fun PrecisionScrubber(
                             .coerceIn(0.dp, (width - previewWidth).coerceAtLeast(0.dp)),
                         y = (-26).dp,
                     )
-                    .background(Color(0xCC16161A), RoundedCornerShape(4.dp))
+                    .background(DalbitTheme.colors.glassCapsule, MaterialTheme.shapes.extraSmall)
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
-                    text = IinaOscCapsule.formatTime(previewSecs),
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Medium
+                    text = ControlCapsule.formatTime(previewSecs),
+                    color = DalbitTheme.colors.onGlassPrimary,
+                    style = TimecodeStyle,
+                    maxLines = 1,
                 )
             }
         }

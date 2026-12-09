@@ -2,18 +2,16 @@ package app.dalbit.player.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -23,11 +21,14 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import android.net.Uri
 import app.dalbit.player.R
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.MediaInfo
@@ -37,10 +38,24 @@ import app.dalbit.player.playback.PlaybackState
 import app.dalbit.player.playback.PlaybackTimeline
 import app.dalbit.player.playback.RecentMedia
 import app.dalbit.player.playback.SkipTarget
-import app.dalbit.player.ui.components.IinaOscCapsule
+import app.dalbit.player.ui.components.ControlCapsule
+import app.dalbit.player.ui.components.DalbitIconButton
+import app.dalbit.player.ui.components.OverlayPillButton
+import app.dalbit.player.ui.components.PrimaryPillButton
 import app.dalbit.player.ui.gestures.PlayerGestureOverlay
 import app.dalbit.player.ui.gestures.handleKeyEvent
+import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.library.LibraryDestination
+import app.dalbit.player.ui.library.LibraryScreen
+import app.dalbit.player.playback.VideoFit
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.delay
+
+/** Which network-folder dialog is open: adding a new folder or editing [Edit.server]. */
+private sealed interface FolderEditor {
+    data object Add : FolderEditor
+    data class Edit(val server: SmbServer) : FolderEditor
+}
 
 
 @Composable
@@ -77,7 +92,6 @@ fun HomeScreen(
     skipPrompt: SkipTarget? = null,
     onSkipOpening: () -> Unit = {},
     onDismissSkip: () -> Unit = {},
-    onSkipForward: () -> Unit = {},
     currentShader: app.dalbit.player.playback.ShaderPreset = app.dalbit.player.playback.ShaderPreset.None,
     onSelectShader: (app.dalbit.player.playback.ShaderPreset) -> Unit = {},
     debandEnabled: Boolean = false,
@@ -108,11 +122,60 @@ fun HomeScreen(
     onNasGoUp: () -> Unit = {},
     onNasClose: () -> Unit = {},
     onNasOpenVideo: (android.net.Uri, String) -> Unit = { _, _ -> },
+    nasSaving: Boolean = false,
+    nasSaveVersion: Long = 0,
+    nasTrustPrompt: TrustPrompt? = null,
+    nasSaveError: String? = null,
+    onNasTrustCertificate: () -> Unit = {},
+    onNasDismissTrust: () -> Unit = {},
+    onNasDismissSaveError: () -> Unit = {},
+    onNasRetry: () -> Unit = {},
+    thumbnailCacheBytes: Long = 0L,
+    onClearThumbnails: () -> Unit = {},
+    onSelectFit: (VideoFit) -> Unit = {},
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
     val failed = state as? PlaybackState.Failed
     val mediaKey = ready?.uri ?: ended?.uri
+    var licensesOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var folderEditor by remember { mutableStateOf<FolderEditor?>(null) }
+    var deletingServer by remember { mutableStateOf<SmbServer?>(null) }
+    // A media intent (e.g. ACTION_VIEW) starts playback; leave the licenses screen then.
+    LaunchedEffect(state) {
+        if (state != PlaybackState.Empty) licensesOpen = false
+    }
+    // The open network browser is the folder destination; settings is the only other non-default one.
+    val libraryDestination = when {
+        nasBrowser != null -> LibraryDestination.Folder(nasBrowser.server.id)
+        settingsOpen -> LibraryDestination.Settings
+        else -> LibraryDestination.ContinueWatching
+    }
+    folderEditor?.let { editor ->
+        NetworkFolderDialog(
+            initial = (editor as? FolderEditor.Edit)?.server,
+            saving = nasSaving,
+            saveVersion = nasSaveVersion,
+            saveError = nasSaveError,
+            onSave = onNasSaveServer,
+            onDismiss = { folderEditor = null },
+            onDismissSaveError = onNasDismissSaveError,
+        )
+    }
+    nasTrustPrompt?.let { prompt ->
+        TrustCertificateDialog(prompt = prompt, saving = nasSaving, onTrust = onNasTrustCertificate, onDismiss = onNasDismissTrust)
+    }
+    deletingServer?.let { server ->
+        DeleteFolderDialog(
+            server = server,
+            onConfirm = {
+                deletingServer = null
+                onNasRemoveServer(server.id)
+            },
+            onDismiss = { deletingServer = null },
+        )
+    }
     var controlsVisible by remember(mediaKey) { mutableStateOf(true) }
     var dragging by remember(mediaKey) { mutableStateOf(false) }
     var interaction by remember(mediaKey) { mutableIntStateOf(0) }
@@ -149,6 +212,9 @@ fun HomeScreen(
     var oscOuterHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val clearancePx = with(density) { 12.dp.roundToPx() }
+    val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+    // The capsule is min(600 dp, window - 32 dp) and centered; the skip offer's right edge follows it.
+    val capsuleRightInset = if (windowWidth > 632.dp) (windowWidth - 600.dp) / 2f else 16.dp
 
     LaunchedEffect(locked) {
         if (locked) {
@@ -179,18 +245,22 @@ fun HomeScreen(
     }
 
     val openBrowser = nasBrowser
-    BackHandler(enabled = mediaKey != null || state != PlaybackState.Empty || openBrowser != null) {
+    BackHandler(enabled = mediaKey != null || state != PlaybackState.Empty || openBrowser != null || licensesOpen || settingsOpen) {
         when {
             mediaKey != null -> if (inspectorOpen) inspectorOpen = false else onCloseMedia()
             state != PlaybackState.Empty -> onCloseMedia()
-            openBrowser != null && !openBrowser.loading && openBrowser.error == null && openBrowser.path.isNotEmpty() -> onNasGoUp()
-            else -> onNasClose()
+            licensesOpen -> licensesOpen = false
+            openBrowser != null && !openBrowser.loading && openBrowser.path.isNotEmpty() -> onNasGoUp()
+            openBrowser != null -> onNasClose()
+            else -> settingsOpen = false
         }
     }
     // Registered after the handler above, so it wins while the screen is locked; back does nothing then.
     BackHandler(enabled = locked) { }
 
-    val capsuleActuallyVisible = !inPip && !locked && mediaKey != null && (controlsVisible || ready?.isPlaying != true || accessible)
+    val capsuleActuallyVisible =
+        !inPip && !locked && !inspectorOpen && mediaKey != null &&
+            (controlsVisible || ready?.isPlaying != true || accessible)
 
     LaunchedEffect(capsuleActuallyVisible) {
         if (!capsuleActuallyVisible) {
@@ -202,7 +272,7 @@ fun HomeScreen(
 
     LaunchedEffect(capsuleActuallyVisible, oscOuterHeightPx, viewportHeightPx, clearancePx) {
         onSubtitlePositionChange(
-            IinaOscCapsule.calculateSubtitlePosition(
+            ControlCapsule.calculateSubtitlePosition(
                 visible = capsuleActuallyVisible,
                 controlsOuterHeightPx = oscOuterHeightPx,
                 viewportHeightPx = viewportHeightPx,
@@ -258,6 +328,17 @@ fun HomeScreen(
         )
     }.focusRequester(focusRequester).focusable()) {
         if (mediaKey != null) {
+            val displayName = ready?.displayName ?: ended?.displayName
+            val mediaUri = ready?.uri ?: ended?.uri
+            val skip = skipPrompt
+            // The opening offer retires itself after eight seconds unless the engine already does.
+            LaunchedEffect(skip?.label, skip?.startSeconds, skip?.endSeconds) {
+                if (skip != null) {
+                    delay(8000)
+                    onDismissSkip()
+                }
+            }
+
             if (locked) {
                 // The lock lets a tap through only to offer the unlock chip; every other gesture is ignored.
                 Box(
@@ -299,15 +380,66 @@ fun HomeScreen(
                 currentVolume = currentVolume,
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = if (controlsVisible) "재생 조작 숨기기" else "재생 조작 표시" }
             )
+            // Top scrim, back and file identity: only while the controls are up.
+            if (capsuleActuallyVisible) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.6f),
+                                1f to Color.Transparent
+                            )
+                        )
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                        .padding(start = 12.dp, end = 12.dp, top = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DalbitIconButton(
+                        icon = R.drawable.ic_arrow_back,
+                        contentDescription = "뒤로",
+                        onClick = onCloseMedia,
+                        tint = DalbitTheme.colors.onGlassPrimary,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = displayName.orEmpty(),
+                            color = DalbitTheme.colors.onGlassPrimary,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = playerLocationLabel(mediaUri, nasServers),
+                            color = DalbitTheme.colors.onGlassSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
             if (capsuleActuallyVisible) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .onSizeChanged { oscOuterHeightPx = it.height }
                         .safeDrawingPadding()
-                        .padding(horizontal = 12.dp, vertical = 24.dp)
+                        .padding(horizontal = 16.dp, vertical = 24.dp)
                 ) {
-                    IinaOscCapsule(
+                    ControlCapsule(
                         playing = ready?.isPlaying == true,
                         timeline = timeline,
                         onTogglePlay = { interact(); if (ended != null) onReplay() else onTogglePlayback() },
@@ -328,14 +460,14 @@ fun HomeScreen(
                         hasNext = hasNext,
                         onPrevious = { interact(); onPrevious() },
                         onNext = { interact(); onNext() },
-                        onSkipForward = { interact(); onSkipForward() },
                         onLock = { interact(); onSetTouchLocked(true) },
+                        // The opening span's two edges are the only chapter boundaries the UI receives today.
+                        chapterStarts = skip?.let { listOf(it.startSeconds, it.endSeconds) } ?: emptyList(),
                     )
                 }
             }
 
-            val skip = skipPrompt
-            if (skip != null && !inPip && !locked) {
+            if (skip != null && !inPip && !locked && !inspectorOpen) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -348,16 +480,26 @@ fun HomeScreen(
                             }
                         )
                         .padding(
-                            end = 12.dp,
-                            bottom = with(density) { oscOuterHeightPx.toDp() } +
-                                if (oscOuterHeightPx > 0) 8.dp else 24.dp,
+                            end = capsuleRightInset,
+                            // 16 dp above the panel; 40 dp above the safe area when the panel is hidden.
+                            bottom = if (oscOuterHeightPx > 0) {
+                                with(density) { oscOuterHeightPx.toDp() } - 8.dp
+                            } else {
+                                40.dp
+                            },
                         )
                 ) {
-                    SkipChip(target = skip, onSkip = onSkipOpening, onDismiss = onDismissSkip)
+                    OverlayPillButton(
+                        text = skip.label,
+                        onClick = onSkipOpening,
+                        trailingIcon = R.drawable.ic_skip_next,
+                    )
                 }
             }
 
             if (!inPip && !locked) app.dalbit.player.ui.components.QuickInspectorDrawer(
+                currentFit = options.fit,
+                onSelectFit = onSelectFit,
                 isOpen = inspectorOpen,
                 currentShader = currentShader,
                 onSelectShader = onSelectShader,
@@ -388,45 +530,77 @@ fun HomeScreen(
                 onRefreshMediaInfo = onRefreshMediaInfo,
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
-        } else if (state == PlaybackState.Empty && nasBrowser != null) {
-            val browser = nasBrowser
-            NasBrowserScreen(
-                browser = browser,
-                onGoUp = onNasGoUp,
-                onClose = onNasClose,
-                onOpenFolder = onNasOpenFolder,
-                onOpenVideo = onNasOpenVideo,
+        } else if (state == PlaybackState.Empty && licensesOpen) {
+            LicensesScreen(
+                onClose = { licensesOpen = false },
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
             when (state) {
-                PlaybackState.Empty -> EmptyHome(
-                    onOpenVideo = onOpenVideo,
+                PlaybackState.Empty -> LibraryScreen(
+                    destination = libraryDestination,
+                    onNavigate = { target ->
+                        when (target) {
+                            is LibraryDestination.Folder -> {
+                                settingsOpen = false
+                                if (nasBrowser?.server?.id != target.serverId) onNasOpenServer(target.serverId)
+                            }
+                            LibraryDestination.ContinueWatching -> {
+                                settingsOpen = false
+                                onNasClose()
+                            }
+                            LibraryDestination.Settings -> {
+                                onNasClose()
+                                settingsOpen = true
+                            }
+                        }
+                    },
                     recent = recent,
                     onOpenRecent = onOpenRecent,
                     onRemoveRecent = onRemoveRecent,
-                    nasServers = nasServers,
-                    onNasOpenServer = onNasOpenServer,
-                    onNasSaveServer = onNasSaveServer,
-                    onNasRemoveServer = onNasRemoveServer,
+                    onOpenDevice = onOpenVideo,
+                    servers = nasServers,
+                    onAddServer = { folderEditor = FolderEditor.Add },
+                    onEditServer = { folderEditor = FolderEditor.Edit(it) },
+                    onRemoveServer = { deletingServer = it },
+                    serverLabel = { it.locationLabel() },
+                    folderContent = { contentModifier ->
+                        val browser = nasBrowser
+                        if (browser != null) {
+                            NasBrowserPane(
+                                browser = browser,
+                                onGoUp = onNasGoUp,
+                                onOpenFolder = onNasOpenFolder,
+                                onOpenVideo = onNasOpenVideo,
+                                onRetry = onNasRetry,
+                                // The saved list holds the edited values; the browser keeps the ones it opened with.
+                                onEditServer = { folderEditor = FolderEditor.Edit(nasServers.firstOrNull { it.id == browser.server.id } ?: browser.server) },
+                                progressFor = { uri -> recent.firstOrNull { it.uri == uri.toString() } },
+                                modifier = contentModifier,
+                            )
+                        }
+                    },
+                    thumbnailCacheBytes = thumbnailCacheBytes,
+                    onClearThumbnails = onClearThumbnails,
+                    onOpenLicenses = { licensesOpen = true },
                 )
                 PlaybackState.Loading -> Column(
-                    modifier = Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(24.dp),
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 ) {
-                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp))
-                    TextButton(onClick = onOpenVideo) { Text("다른 영상 열기", color = Color.LightGray) }
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.onSurfaceVariant, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                    TextButton(onClick = onOpenVideo) { Text("다른 영상 열기", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 is PlaybackState.Failed -> Column(
-                    modifier = Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(24.dp),
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 ) {
-                    Text(state.message, color = Color.White)
+                    Text(state.message, color = MaterialTheme.colorScheme.onSurface)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = onOpenVideo) { Text("다시 선택") }
-                        TextButton(onClick = onCloseMedia) { Text("처음으로", color = Color.LightGray) }
+                        PrimaryPillButton(text = "다시 선택", onClick = onOpenVideo)
+                        TextButton(onClick = onCloseMedia) { Text("처음으로", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
                 else -> Unit
@@ -436,28 +610,36 @@ fun HomeScreen(
         if (showBuffering && mediaKey != null && !inPip) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center).size(28.dp),
-                color = Color.White,
+                color = DalbitTheme.colors.onGlassPrimary,
                 strokeWidth = 2.dp,
             )
         }
 
         if (locked && unlockHintVisible && !inPip) {
-            Box(
+            Text(
+                text = "화면 잠금 중 · 버튼을 눌러 해제",
+                color = DalbitTheme.colors.onGlassSecondary,
+                style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xE616161A))
-                    .clickable {
-                        unlockHintVisible = false
-                        onSetTouchLocked(false)
-                        // Unlocking should reveal the controls again, then they auto-hide as usual.
-                        controlsVisible = true
-                        interaction++
-                    }
-                    .padding(horizontal = 18.dp, vertical = 10.dp)
-            ) {
-                Text("잠금 해제", color = Color.White, style = MaterialTheme.typography.bodyMedium)
-            }
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = 32.dp),
+            )
+            OverlayPillButton(
+                text = "잠금 해제",
+                onClick = {
+                    unlockHintVisible = false
+                    onSetTouchLocked(false)
+                    // Unlocking should reveal the controls again, then they auto-hide as usual.
+                    controlsVisible = true
+                    interaction++
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .safeDrawingPadding()
+                    .padding(bottom = 40.dp),
+                leadingIcon = R.drawable.ic_lock_open,
+            )
         }
 
         if (controlError != null && !inPip) {
@@ -465,153 +647,34 @@ fun HomeScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .safeDrawingPadding()
-                    .padding(top = 16.dp)
+                    .padding(top = 72.dp)
                     .widthIn(max = 420.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xE616161A))
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(DalbitTheme.colors.glassChip)
+                    .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f), MaterialTheme.shapes.medium)
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                Text(controlError, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                Text(controlError, color = DalbitTheme.colors.onGlassPrimary, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
 }
 
-/** "오프닝 건너뛰기" offer above the controls, with a small dismiss button. */
-@Composable
-private fun SkipChip(target: SkipTarget, onSkip: () -> Unit, onDismiss: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xE616161A))
-            .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = target.label,
-            color = Color.White,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.clickable(onClick = onSkip).padding(vertical = 4.dp),
-        )
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onDismiss)
-                .semantics { contentDescription = "건너뛰기 닫기" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("✕", color = Color.LightGray, style = MaterialTheme.typography.labelMedium)
-        }
-    }
-}
-
-@Composable
-private fun EmptyHome(
-    onOpenVideo: () -> Unit,
-    recent: List<RecentMedia>,
-    onOpenRecent: (RecentMedia) -> Unit,
-    onRemoveRecent: (String) -> Unit,
-    nasServers: List<SmbServer>,
-    onNasOpenServer: (String) -> Unit,
-    onNasSaveServer: (SmbServer, CharArray?) -> Unit,
-    onNasRemoveServer: (String) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .safeDrawingPadding()
-            .padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        contentPadding = PaddingValues(vertical = 24.dp),
-    ) {
-        item {
-            Text(stringResource(R.string.app_name), color = Color.White, style = MaterialTheme.typography.headlineMedium)
-        }
-        item {
-            Button(onClick = onOpenVideo) { Text("영상 열기") }
-        }
-        item {
-            NasServerSection(
-                servers = nasServers,
-                onOpenServer = onNasOpenServer,
-                onSaveServer = onNasSaveServer,
-                onRemoveServer = onNasRemoveServer,
-                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-            )
-        }
-        items(recent, key = { it.key }) { media ->
-            RecentRow(
-                media = media,
-                onOpen = { onOpenRecent(media) },
-                onRemove = { onRemoveRecent(media.key) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun RecentRow(
-    media: RecentMedia,
-    onOpen: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x14FFFFFF))
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = media.name,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            val watched = android.text.format.DateUtils.getRelativeTimeSpanString(
-                media.updatedAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
-            )
-            val duration = media.durationSeconds
-            if (!media.completed && duration != null && duration > 0.0) {
-                LinearProgressIndicator(
-                    progress = { (media.positionSeconds / duration).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color.White,
-                    trackColor = Color.White.copy(alpha = 0.2f),
-                )
-            }
-            val progress = when {
-                media.completed -> "다 봄"
-                duration != null && duration > 0.0 ->
-                    "${IinaOscCapsule.formatTime(media.positionSeconds)} / ${IinaOscCapsule.formatTime(duration)}"
-                else -> null
-            }
-            Text(
-                text = listOfNotNull(progress, watched.toString()).joinToString(" · "),
-                color = Color.LightGray,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onRemove)
-                .semantics { contentDescription = "목록에서 빼기" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("✕", color = Color.LightGray, style = MaterialTheme.typography.labelMedium)
-        }
-    }
+/**
+ * Second line of the player title: the server name and the folder above the file for a network
+ * video, "이 기기" for local media. A URI that is not a network folder stays local.
+ */
+private fun playerLocationLabel(uri: Uri?, servers: List<SmbServer>): String {
+    val scheme = uri?.scheme?.lowercase()
+    if (uri == null || scheme !in setOf("smb", "dav", "davs")) return "이 기기"
+    val host = uri.host?.removePrefix("[")?.removeSuffix("]") ?: return "이 기기"
+    val server = servers.firstOrNull { it.host.removePrefix("[").removeSuffix("]").equals(host, ignoreCase = true) }
+    val name = server?.name ?: host
+    val shareDepth = server?.share?.split('/')?.count { it.isNotEmpty() }
+        ?: if (scheme == "smb") 1 else 0
+    val parent = uri.pathSegments.orEmpty()
+        .drop(shareDepth)
+        .dropLast(1)
+        .filter { it.isNotEmpty() }
+    return if (parent.isEmpty()) name else "$name · ${parent.joinToString("/")}"
 }

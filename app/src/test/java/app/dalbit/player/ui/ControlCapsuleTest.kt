@@ -1,6 +1,6 @@
 package app.dalbit.player.ui
 
-import app.dalbit.player.ui.components.IinaOscCapsule
+import app.dalbit.player.ui.components.ControlCapsule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,19 +10,19 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31])
-class IinaOscCapsuleTest {
+class ControlCapsuleTest {
 
     @Test
     fun testOscCapsuleVisibilityControlsSubtitlePosition() {
-        assertEquals(89, IinaOscCapsule.calculateSubtitlePosition(visible = true))
-        assertEquals(100, IinaOscCapsule.calculateSubtitlePosition(visible = false))
+        assertEquals(89, ControlCapsule.calculateSubtitlePosition(visible = true))
+        assertEquals(100, ControlCapsule.calculateSubtitlePosition(visible = false))
     }
 
     @Test
     fun testFormatTime() {
-        assertEquals("00:00", IinaOscCapsule.formatTime(0.0))
-        assertEquals("01:05", IinaOscCapsule.formatTime(65.0))
-        assertEquals("01:01:05", IinaOscCapsule.formatTime(3665.0))
+        assertEquals("00:00", ControlCapsule.formatTime(0.0))
+        assertEquals("01:05", ControlCapsule.formatTime(65.0))
+        assertEquals("01:01:05", ControlCapsule.formatTime(3665.0))
     }
 
     @Test
@@ -31,7 +31,7 @@ class IinaOscCapsuleTest {
         val bottomControlsExtent = 240
         val clearance = 24
 
-        val position = IinaOscCapsule.calculateSubtitlePosition(
+        val position = ControlCapsule.calculateSubtitlePosition(
             visible = true,
             controlsOuterHeightPx = bottomControlsExtent,
             viewportHeightPx = viewportHeight,

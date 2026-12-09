@@ -3,29 +3,51 @@ package app.dalbit.player.ui
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,162 +55,676 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import app.dalbit.player.R
+import app.dalbit.player.data.FolderProtocol
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.data.uriFor
 import app.dalbit.player.net.SmbEntry
+import app.dalbit.player.playback.RecentMedia
+import app.dalbit.player.playback.VideoFiles
+import app.dalbit.player.ui.components.ControlCapsule
+import app.dalbit.player.ui.components.DalbitIconButton
+import app.dalbit.player.ui.components.DangerPillButton
+import app.dalbit.player.ui.components.EmptyState
+import app.dalbit.player.ui.components.GroupDivider
+import app.dalbit.player.ui.components.GroupedSection
+import app.dalbit.player.ui.components.ListDivider
+import app.dalbit.player.ui.components.PrimaryPillButton
+import app.dalbit.player.ui.components.SecondaryPillButton
+import app.dalbit.player.ui.components.SegmentedChoice
+import app.dalbit.player.ui.theme.DalbitTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
-/** Server list shown on the home screen, above the recent list. */
-@Composable
-fun NasServerSection(
-    servers: List<SmbServer>,
-    onOpenServer: (String) -> Unit,
-    onSaveServer: (SmbServer, CharArray?) -> Unit,
-    onRemoveServer: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var dialogOpen by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<SmbServer?>(null) }
-
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "NAS",
-                color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = {
-                editing = null
-                dialogOpen = true
-            }) {
-                Text("서버 추가", color = Color.LightGray, style = MaterialTheme.typography.labelMedium)
-            }
-        }
-        if (servers.isEmpty()) {
-            Text(
-                text = "등록된 NAS 서버가 없습니다",
-                color = Color.Gray,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        servers.forEach { server ->
-            ServerRow(
-                server = server,
-                onOpen = { onOpenServer(server.id) },
-                onEdit = {
-                    editing = server
-                    dialogOpen = true
-                },
-                onRemove = { onRemoveServer(server.id) },
-            )
-        }
-    }
-
-    if (dialogOpen) {
-        NasServerDialog(
-            initial = editing,
-            onDismiss = { dialogOpen = false },
-            onSave = { server, password ->
-                dialogOpen = false
-                onSaveServer(server, password)
-            },
-        )
-    }
+private fun FolderProtocol.label(): String = when (this) {
+    FolderProtocol.SMB -> "SMB"
+    FolderProtocol.WEBDAV -> "WebDAV"
 }
 
-/** Folder browser for one server; [onOpenVideo] receives the video's smb:// URI and its name. */
+private fun FolderProtocol.description(): String = when (this) {
+    FolderProtocol.SMB -> "Windows·맥 공유 폴더, NAS"
+    FolderProtocol.WEBDAV -> "NAS·클라우드 웹 폴더, HTTPS 지원"
+}
+
+private fun defaultPort(protocol: FolderProtocol, secure: Boolean): Int = when (protocol) {
+    FolderProtocol.SMB -> 445
+    FolderProtocol.WEBDAV -> if (secure) 5006 else 5005
+}
+
+private fun formatDate(epochMillis: Long): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(epochMillis))
+
+// Network folder browser pane and dialogs (mocks browser, browser-error, dialog, trust, delete-confirm).
+
+/** Second line of the sidebar folder entry: "SMB · host[:port]" or "WebDAV · host:port". */
+fun SmbServer.locationLabel(): String = when (protocol) {
+    FolderProtocol.SMB -> if (port == 445) "SMB · $host" else "SMB · $host:$port"
+    FolderProtocol.WEBDAV -> "WebDAV · $host:$port"
+}
+
+/** Local order of one folder listing; the server listing itself is never requested again. */
+private enum class FolderSort(val label: String) { Name("이름"), Size("크기") }
+
+/** Fixed status column width so the header and the rows line up. */
+private val BrowserStatusWidth = 120.dp
+
+/**
+ * The shell's body while a network folder is open (sidebar excluded): a path line with the back
+ * button and the local sort choice, then one list of folders and videos, then a count line.
+ */
 @Composable
-fun NasBrowserScreen(
+fun NasBrowserPane(
     browser: NasBrowserState,
     onGoUp: () -> Unit,
-    onClose: () -> Unit,
     onOpenFolder: (String) -> Unit,
     onOpenVideo: (Uri, String) -> Unit,
+    onRetry: () -> Unit,
+    onEditServer: () -> Unit,
+    progressFor: (Uri) -> RecentMedia?,
     modifier: Modifier = Modifier,
 ) {
     val error = browser.error
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .safeDrawingPadding()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val canGoUp = error == null && !browser.loading && browser.path.isNotEmpty()
-            TextButton(
-                onClick = onGoUp,
-                enabled = canGoUp,
-            ) {
-                Text("↑ 위로", color = if (canGoUp) Color.LightGray else Color.DarkGray)
-            }
-            Column(modifier = Modifier.weight(1f)) {
+    var sort by remember(browser.server.id) { mutableStateOf(FolderSort.Name) }
+    val steps = remember(browser.server.name, browser.path) {
+        listOf(browser.server.name) + browser.path.split('/').filter { it.isNotEmpty() }
+    }
+    val subtitles = remember(browser.entries) { subtitleLabels(browser.entries) }
+    val folders = remember(browser.entries) { browser.entries.filter { it.isDirectory } }
+    val videos = remember(browser.entries) {
+        browser.entries.filter { !it.isDirectory && subtitleExtension(it.name) == null }
+    }
+    val orderedFolders = remember(folders) {
+        folders.sortedWith(compareBy(VideoFiles.naturalOrder) { it.name })
+    }
+    val orderedVideos = remember(videos, sort) {
+        when (sort) {
+            FolderSort.Name -> videos.sortedWith(compareBy(VideoFiles.naturalOrder) { it.name })
+            FolderSort.Size -> videos.sortedWith(
+                compareByDescending<SmbEntry> { it.size }.thenBy(VideoFiles.naturalOrder) { it.name },
+            )
+        }
+    }
+
+    Column(modifier = modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp)) {
+        BrowserPathRow(
+            steps = steps,
+            showBack = browser.path.isNotEmpty(),
+            backEnabled = !browser.loading,
+            sort = sort,
+            showSort = error == null,
+            onGoUp = onGoUp,
+            onSort = { sort = it },
+        )
+        when {
+            browser.loading -> LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            error != null -> EmptyState(
+                title = "${browser.server.name}에 연결할 수 없습니다",
+                body = "같은 네트워크에 있는지, 주소와 비밀번호가 맞는지 확인하세요.",
+                detail = error,
+                modifier = Modifier.padding(top = 120.dp),
+                actions = {
+                    PrimaryPillButton("다시 시도", onRetry)
+                    SecondaryPillButton("폴더 편집", onEditServer)
+                },
+            )
+
+            folders.isEmpty() && videos.isEmpty() -> EmptyState(
+                title = "영상이 없습니다",
+                body = "이 폴더에는 재생할 수 있는 영상이 없습니다.",
+                modifier = Modifier.padding(top = 120.dp),
+            )
+
+            else -> {
+                BrowserListHeader()
+                LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                    items(orderedFolders, key = { "d:${it.name}" }) { entry ->
+                        BrowserRow(
+                            icon = R.drawable.ic_folder,
+                            name = entry.name,
+                            onClick = { onOpenFolder(entry.name) },
+                        )
+                    }
+                    items(orderedVideos, key = { "f:${it.name}" }) { entry ->
+                        val uri = browser.entryUri(entry)
+                        BrowserRow(
+                            icon = R.drawable.ic_movie,
+                            name = entry.name,
+                            onClick = { onOpenVideo(uri, entry.name) },
+                            meta = videoMeta(
+                                entry.size,
+                                subtitles[nameWithoutExtension(entry.name).lowercase(Locale.ROOT)],
+                            ),
+                            status = { BrowserVideoStatus(progressFor(uri)) },
+                        )
+                    }
+                }
                 Text(
-                    text = browser.server.name,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "영상 ${orderedVideos.size}개 · 폴더 ${orderedFolders.size}개",
+                    color = DalbitTheme.colors.textTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(start = 12.dp, top = 12.dp),
                 )
-                Text(
-                    text = "/${browser.path}",
-                    color = Color.LightGray,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-            TextButton(onClick = onClose) {
-                Text("닫기", color = Color.LightGray)
             }
         }
+    }
+}
 
-        when {
-            browser.loading -> Box(
-                modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp))
+/** The URI of one listing entry inside the open folder (share + relative path). */
+private fun NasBrowserState.entryUri(entry: SmbEntry): Uri =
+    server.uriFor(if (path.isEmpty()) entry.name else "$path/${entry.name}")
+
+@Composable
+private fun BrowserPathRow(
+    steps: List<String>,
+    showBack: Boolean,
+    backEnabled: Boolean,
+    sort: FolderSort,
+    showSort: Boolean,
+    onGoUp: () -> Unit,
+    onSort: (FolderSort) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showBack) {
+            DalbitIconButton(
+                icon = R.drawable.ic_arrow_back,
+                contentDescription = "상위 폴더",
+                onClick = onGoUp,
+                tint = MaterialTheme.colorScheme.secondary,
+                enabled = backEnabled,
+            )
+        }
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            steps.forEachIndexed { index, step ->
+                if (index > 0) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+                val current = index == steps.lastIndex
+                Box(
+                    modifier = Modifier.height(48.dp).padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = step,
+                        color = if (current) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        style = if (current) {
+                            MaterialTheme.typography.titleLarge
+                        } else {
+                            MaterialTheme.typography.bodyMedium
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-
-            error != null -> Text(
-                text = error,
-                color = Color.White,
-                modifier = Modifier.padding(top = 16.dp),
+        }
+        if (showSort) {
+            SegmentedChoice(
+                options = FolderSort.entries,
+                selected = sort,
+                label = { it.label },
+                onSelect = onSort,
+                modifier = Modifier.padding(start = 12.dp).width(124.dp),
             )
+        }
+    }
+}
 
-            browser.entries.isEmpty() -> Text(
-                text = "영상이 없습니다",
-                color = Color.LightGray,
-                modifier = Modifier.padding(top = 16.dp),
+@Composable
+private fun BrowserListHeader() {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "이름",
+            color = DalbitTheme.colors.textTertiary,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "상태",
+            color = DalbitTheme.colors.textTertiary,
+            style = MaterialTheme.typography.labelSmall,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(BrowserStatusWidth),
+        )
+    }
+    ListDivider()
+}
+
+@Composable
+private fun BrowserRow(
+    icon: Int,
+    name: String,
+    onClick: () -> Unit,
+    meta: String? = null,
+    status: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(24.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = name,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (meta != null) {
+                Text(
+                    text = meta,
+                    color = DalbitTheme.colors.textTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (status != null) {
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.width(BrowserStatusWidth), contentAlignment = Alignment.CenterEnd) { status() }
+        }
+    }
+    ListDivider()
+}
 
-            else -> LazyColumn(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+/** "다 봄" (completed), "12:41까지" (started, accent), or "새 화" (never opened). */
+@Composable
+private fun BrowserVideoStatus(media: RecentMedia?) {
+    when {
+        media == null || (media.positionSeconds <= 0.0 && !media.completed) -> Text(
+            text = "새 화",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        media.completed -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_check),
+                contentDescription = null,
+                tint = DalbitTheme.colors.textTertiary,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = "다 봄",
+                color = DalbitTheme.colors.textTertiary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
+        else -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_play),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(12.dp),
+            )
+            Text(
+                text = "${ControlCapsule.formatTime(media.positionSeconds)}까지",
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            )
+        }
+    }
+}
+
+/** "SMI", "ASS", … for a subtitle file name, or null for anything else. */
+private fun subtitleExtension(name: String): String? {
+    val dot = name.lastIndexOf('.')
+    if (dot <= 0 || dot == name.length - 1) return null
+    val extension = name.substring(dot + 1).lowercase(Locale.ROOT)
+    return if (extension in app.dalbit.player.subtitles.SubtitleMatcher.SUBTITLE_EXTENSIONS) extension.uppercase(Locale.ROOT) else null
+}
+
+private fun nameWithoutExtension(name: String): String = name.substringBeforeLast('.', name)
+
+private fun subtitleLabels(entries: List<SmbEntry>): Map<String, String> =
+    entries.mapNotNull { entry ->
+        val extension = if (entry.isDirectory) null else subtitleExtension(entry.name)
+        extension?.let { nameWithoutExtension(entry.name).lowercase(Locale.ROOT) to it }
+    }.toMap()
+
+private fun videoMeta(size: Long, subtitle: String?): String? {
+    val parts = buildList {
+        if (size > 0) add(formatFolderSize(size))
+        if (subtitle != null) add("자막 $subtitle")
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+private fun formatFolderSize(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    var value = bytes.toDouble() / 1024.0
+    var unit = 0
+    while (value >= 1024.0 && unit < 3) {
+        value /= 1024.0
+        unit++
+    }
+    return when (unit) {
+        0, 1 -> String.format(Locale.US, "%.0f %s", value, if (unit == 0) "KB" else "MB")
+        else -> String.format(Locale.US, "%.2f %s", value, if (unit == 2) "GB" else "TB")
+    }
+}
+
+/**
+ * The one window frame (dialog.html/trust.html): a full-screen scrim at .80 with the window
+ * centred. Taps on the scrim cancel; taps on the window never reach it because the window
+ * composable claims its own area with a pointer node.
+ */
+@Composable
+private fun DalbitDialogScrim(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+    // The scrim's tap handler outlives recompositions; it must see whether a save is running now.
+    val currentOnDismiss by rememberUpdatedState(onDismissRequest)
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.8f))
+                    .pointerInput(Unit) { detectTapGestures { currentOnDismiss() } },
+            )
+            Box(
+                Modifier.pointerInput(Unit) {
+                    awaitEachGesture { awaitFirstDown(requireUnconsumed = false) }
+                },
             ) {
-                items(browser.entries, key = { it.name }) { entry ->
-                    BrowserRow(
-                        entry = entry,
+                content()
+            }
+        }
+    }
+}
+
+/** Add or edit a folder: the old dialog's validation and port rules in the mock's filled layout. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NetworkFolderDialog(
+    initial: SmbServer?,
+    saving: Boolean,
+    saveVersion: Long,
+    saveError: String?,
+    onSave: (SmbServer, CharArray?) -> Unit,
+    onDismiss: () -> Unit,
+    onDismissSaveError: () -> Unit,
+) {
+    var protocol by remember(initial) { mutableStateOf(initial?.protocol ?: FolderProtocol.SMB) }
+    var secure by remember(initial) { mutableStateOf(initial?.secure ?: true) }
+    var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
+    var host by remember(initial) { mutableStateOf(initial?.host.orEmpty()) }
+    var port by remember(initial) { mutableStateOf((initial?.port ?: 445).toString()) }
+    var share by remember(initial) {
+        mutableStateOf(initial?.takeIf { it.protocol == FolderProtocol.SMB }?.share.orEmpty())
+    }
+    var path by remember(initial) {
+        mutableStateOf(initial?.takeIf { it.protocol == FolderProtocol.WEBDAV }?.share.orEmpty())
+    }
+    var username by remember(initial) { mutableStateOf(initial?.username.orEmpty()) }
+    var password by remember(initial) { mutableStateOf("") }
+    var passwordVisible by remember(initial) { mutableStateOf(false) }
+    var submitAttempted by remember(initial) { mutableStateOf(false) }
+
+    val portValue = port.toIntOrNull()
+    val portValid = portValue != null && portValue in 1..65535
+    val hostMissing = host.isBlank()
+    val shareMissing = protocol == FolderProtocol.SMB && share.isBlank()
+    val passwordMissing = initial == null && password.isEmpty()
+    val portDirty = port != (initial?.port ?: 445).toString()
+    val portError = (submitAttempted || portDirty) && !portValid
+
+    fun selectProtocol(next: FolderProtocol) {
+        if (next == protocol) return
+        // Only a still-default port follows the protocol switch; a port the user typed stays.
+        if (port.isBlank() || port == defaultPort(protocol, secure).toString()) {
+            port = defaultPort(next, secure).toString()
+        }
+        protocol = next
+    }
+
+    fun selectSecure(next: Boolean) {
+        if (next == secure) return
+        if (port.isBlank() || port == defaultPort(FolderProtocol.WEBDAV, secure).toString()) {
+            port = defaultPort(FolderProtocol.WEBDAV, next).toString()
+        }
+        secure = next
+    }
+
+    fun close() {
+        onDismissSaveError()
+        onDismiss()
+    }
+
+    // A successful save bumps the version; the dialog closes itself once that lands.
+    val openedAtVersion = remember { saveVersion }
+    LaunchedEffect(saveVersion) {
+        if (saveVersion != openedAtVersion) close()
+    }
+
+    DalbitDialogScrim(onDismissRequest = { if (!saving) close() }) {
+        Surface(
+            modifier = Modifier.padding(24.dp).widthIn(max = 560.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = if (initial == null) "네트워크 폴더 추가" else "네트워크 폴더 편집",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp),
+                )
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    FolderTypePicker(
+                        selected = protocol,
+                        enabled = !saving,
+                        onSelect = { selectProtocol(it) },
+                    )
+                    DialogField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = "이름",
+                        enabled = !saving,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DialogField(
+                            value = host,
+                            onValueChange = { host = it },
+                            label = "주소",
+                            enabled = !saving,
+                            isError = submitAttempted && hostMissing,
+                            supportingText = if (submitAttempted && hostMissing) "주소를 입력하세요" else null,
+                            modifier = Modifier.weight(1f),
+                        )
+                        DialogField(
+                            value = port,
+                            onValueChange = { port = it },
+                            label = "포트",
+                            enabled = !saving,
+                            keyboardType = KeyboardType.Number,
+                            isError = portError,
+                            supportingText = if (portError) "1~65535 사이의 포트를 입력하세요" else null,
+                            modifier = Modifier.width(120.dp),
+                        )
+                    }
+                    if (protocol == FolderProtocol.SMB) {
+                        DialogField(
+                            value = share,
+                            onValueChange = { share = it },
+                            label = "공유 이름",
+                            enabled = !saving,
+                            isError = submitAttempted && shareMissing,
+                            supportingText = if (submitAttempted && shareMissing) "공유 이름을 입력하세요" else null,
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .toggleable(value = secure, enabled = !saving, role = Role.Switch) { selectSecure(it) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "HTTPS",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(checked = secure, onCheckedChange = null, enabled = !saving)
+                        }
+                        if (!secure) {
+                            Text(
+                                text = "비밀번호와 영상이 암호화되지 않고 전송됩니다",
+                                color = DalbitTheme.colors.onWarningContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        DialogField(
+                            value = path,
+                            onValueChange = { path = it },
+                            label = "경로 (선택)",
+                            enabled = !saving,
+                            supportingText = "예: video/anime · 비우면 루트",
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DialogField(
+                            value = username,
+                            onValueChange = { username = it },
+                            label = "사용자",
+                            enabled = !saving,
+                            modifier = Modifier.weight(1f),
+                        )
+                        DialogField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = if (initial == null) "비밀번호" else "비밀번호 (비우면 유지)",
+                            enabled = !saving,
+                            masked = true,
+                            passwordVisible = passwordVisible,
+                            onTogglePasswordVisibility = { passwordVisible = !passwordVisible },
+                            isError = submitAttempted && passwordMissing,
+                            supportingText = if (submitAttempted && passwordMissing) "비밀번호를 입력하세요" else null,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (saveError != null) {
+                        Text(
+                            text = saveError,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Text(
+                    text = "PC나 NAS의 공유 폴더(SMB), WebDAV 서버를 추가하면 같은 네트워크에서 바로 " +
+                        "재생할 수 있습니다.",
+                    color = DalbitTheme.colors.textTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = { close() },
+                        enabled = !saving,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("취소", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.width(20.dp))
+                    PrimaryPillButton(
+                        text = if (saving) "저장 중" else "저장",
                         onClick = {
-                            if (entry.isDirectory) {
-                                onOpenFolder(entry.name)
-                            } else {
-                                onOpenVideo(browser.videoUri(entry), entry.name)
+                            submitAttempted = true
+                            if (portValid && !hostMissing && !shareMissing && !passwordMissing) {
+                                onSave(
+                                    SmbServer(
+                                        id = initial?.id ?: UUID.randomUUID().toString(),
+                                        name = name,
+                                        host = host,
+                                        port = portValue ?: 445,
+                                        share = if (protocol == FolderProtocol.WEBDAV) {
+                                            path.trim().trim('/')
+                                        } else {
+                                            share
+                                        },
+                                        username = username,
+                                        domain = initial?.domain.orEmpty(),
+                                        lastPath = initial?.lastPath.orEmpty(),
+                                        protocol = protocol,
+                                        secure = secure,
+                                        certSha256 = initial?.certSha256.orEmpty(),
+                                    ),
+                                    if (password.isEmpty()) null else password.toCharArray(),
+                                )
                             }
                         },
+                        enabled = !saving,
                     )
                 }
             }
@@ -196,181 +732,317 @@ fun NasBrowserScreen(
     }
 }
 
-private fun NasBrowserState.videoUri(entry: SmbEntry): Uri =
-    server.uriFor(if (path.isEmpty()) entry.name else "$path/${entry.name}")
-
 @Composable
-private fun ServerRow(
-    server: SmbServer,
-    onOpen: () -> Unit,
-    onEdit: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x14FFFFFF))
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = server.name,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = "${server.host}/${server.share}",
-                color = Color.LightGray,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-        TextButton(onClick = onEdit) {
-            Text("편집", color = Color.LightGray, style = MaterialTheme.typography.labelMedium)
-        }
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onRemove)
-                .semantics { contentDescription = "서버 삭제" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("✕", color = Color.LightGray, style = MaterialTheme.typography.labelMedium)
-        }
-    }
-}
-
-@Composable
-private fun BrowserRow(entry: SmbEntry, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0x14FFFFFF))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = entry.name,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-        if (entry.isDirectory) {
-            Text("폴더", color = Color.Gray, style = MaterialTheme.typography.labelSmall)
-        }
-    }
-}
-
-@Composable
-private fun NasServerDialog(
-    initial: SmbServer?,
-    onDismiss: () -> Unit,
-    onSave: (SmbServer, CharArray?) -> Unit,
-) {
-    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
-    var host by remember { mutableStateOf(initial?.host.orEmpty()) }
-    var port by remember { mutableStateOf((initial?.port ?: 445).toString()) }
-    var share by remember { mutableStateOf(initial?.share.orEmpty()) }
-    var username by remember { mutableStateOf(initial?.username.orEmpty()) }
-    var password by remember { mutableStateOf("") }
-    val portValue = port.toIntOrNull()
-    val portValid = portValue != null && portValue in 1..65535
-    val passwordMissing = initial == null && password.isEmpty()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "NAS 서버 추가" else "NAS 서버 편집") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                NasField(value = name, onValueChange = { name = it }, label = "이름")
-                NasField(value = host, onValueChange = { host = it }, label = "주소")
-                NasField(
-                    value = port,
-                    onValueChange = { port = it },
-                    label = "포트",
-                    keyboardType = KeyboardType.Number,
-                    isError = !portValid,
-                    supportingText = if (portValid) null else "1~65535 사이의 포트를 입력하세요",
-                )
-                NasField(value = share, onValueChange = { share = it }, label = "공유 이름")
-                NasField(value = username, onValueChange = { username = it }, label = "사용자")
-                NasField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = if (initial == null) "비밀번호" else "비밀번호 (비우면 유지)",
-                    masked = true,
-                    isError = passwordMissing,
-                    supportingText = if (passwordMissing) "비밀번호를 입력하세요" else null,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = portValid && host.isNotBlank() && share.isNotBlank() && !passwordMissing,
-                onClick = {
-                    val secret = if (password.isEmpty()) null else password.toCharArray()
-                    password = ""
-                    onSave(
-                        SmbServer(
-                            id = initial?.id ?: UUID.randomUUID().toString(),
-                            name = name,
-                            host = host,
-                            port = portValue ?: 445,
-                            share = share,
-                            username = username,
-                            domain = initial?.domain.orEmpty(),
-                            lastPath = initial?.lastPath.orEmpty(),
-                        ),
-                        secret,
-                    )
-                },
-            ) {
-                Text("저장")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("취소") }
-        },
-    )
-}
-
-@Composable
-private fun NasField(
+private fun DialogField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     keyboardType: KeyboardType = KeyboardType.Text,
     masked: Boolean = false,
+    passwordVisible: Boolean = false,
+    onTogglePasswordVisibility: (() -> Unit)? = null,
     isError: Boolean = false,
     supportingText: String? = null,
 ) {
-    OutlinedTextField(
+    TextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
+        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
         singleLine = true,
+        enabled = enabled,
         isError = isError,
-        supportingText = supportingText?.let { { Text(it) } },
+        supportingText = supportingText?.let { text -> { Text(text, style = MaterialTheme.typography.labelSmall) } },
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        visualTransformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None,
-        modifier = Modifier.fillMaxWidth(),
+        visualTransformation = if (masked && !passwordVisible) {
+            PasswordVisualTransformation()
+        } else {
+            VisualTransformation.None
+        },
+        trailingIcon = onTogglePasswordVisibility?.let { toggle ->
+            {
+                IconButton(onClick = toggle) {
+                    Icon(
+                        painter = painterResource(
+                            if (passwordVisible) R.drawable.ic_visibility_off else R.drawable.ic_visibility,
+                        ),
+                        contentDescription = if (passwordVisible) "비밀번호 가리기" else "비밀번호 보기",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        colors = dalbitTextFieldColors(),
+        shape = RoundedCornerShape(8.dp),
+        textStyle = MaterialTheme.typography.bodyLarge,
+        modifier = modifier.fillMaxWidth(),
     )
+}
+
+/** Filled field: raised container, accent underline on focus, label inside at the top. */
+@Composable
+private fun dalbitTextFieldColors(): TextFieldColors = TextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    errorContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    disabledTextColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+    errorTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+    unfocusedIndicatorColor = Color.Transparent,
+    disabledIndicatorColor = Color.Transparent,
+    errorIndicatorColor = MaterialTheme.colorScheme.error,
+    cursorColor = MaterialTheme.colorScheme.primary,
+    focusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+    errorLabelColor = MaterialTheme.colorScheme.error,
+    focusedSupportingTextColor = DalbitTheme.colors.textTertiary,
+    unfocusedSupportingTextColor = DalbitTheme.colors.textTertiary,
+    errorSupportingTextColor = MaterialTheme.colorScheme.error,
+    focusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+)
+
+/** Folder type dropdown; lists every [FolderProtocol] so a new type only needs its label. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FolderTypePicker(
+    selected: FolderProtocol,
+    enabled: Boolean,
+    onSelect: (FolderProtocol) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { if (enabled) expanded = it },
+    ) {
+        TextField(
+            value = selected.label(),
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            enabled = enabled,
+            label = { Text("종류", style = MaterialTheme.typography.labelSmall) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            colors = dalbitTextFieldColors(),
+            shape = RoundedCornerShape(8.dp),
+            textStyle = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            FolderProtocol.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(option.label(), style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                option.description(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    },
+                    onClick = {
+                        onSelect(option)
+                        expanded = false
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Certificate decision (trust.html): warning icon and warning-coloured title, the existing two
+ * messages, a facts table, then [그래도 신뢰]/[신뢰하고 저장] left and the safe [취소] right.
+ */
+@Composable
+fun TrustCertificateDialog(
+    prompt: TrustPrompt,
+    saving: Boolean,
+    onTrust: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val title = if (prompt.pinMismatch) "서버 인증서가 바뀌었습니다" else "인증서를 확인하세요"
+    val message = if (prompt.pinMismatch) {
+        "이전에 신뢰한 인증서와 다릅니다. 서버 인증서를 직접 바꾸지 않았다면 다른 서버가 " +
+            "중간에서 연결을 가로채고 있을 수 있으니 신뢰하지 마세요."
+    } else {
+        "이 서버의 인증서는 공인 기관이 확인하지 않았습니다. " +
+            "지문이 서버 설정 화면의 인증서와 같을 때만 신뢰하세요."
+    }
+
+    DalbitDialogScrim(onDismissRequest = { if (!saving) onDismiss() }) {
+        Column(
+            modifier = Modifier
+                .padding(24.dp)
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_warning),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = title,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = message,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp),
+            )
+            GroupedSection(
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp),
+                container = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                TrustFactRow(label = "발급 대상", value = commonName(prompt.subject))
+                GroupDivider()
+                TrustFactRow(label = "만료일", value = formatDate(prompt.notAfter))
+                GroupDivider()
+                TrustFactRow(
+                    label = "SHA-256",
+                    value = fingerprintLines(prompt.sha256),
+                    tabular = true,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onTrust,
+                    enabled = !saving,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = if (prompt.pinMismatch) "그래도 신뢰" else "신뢰하고 저장",
+                        color = if (prompt.pinMismatch) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                Spacer(Modifier.width(20.dp))
+                PrimaryPillButton("취소", onDismiss, enabled = !saving)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrustFactRow(label: String, value: String, tabular: Boolean = false) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.width(120.dp),
+        )
+        Text(
+            text = value,
+            color = MaterialTheme.colorScheme.onSurface,
+            style = if (tabular) {
+                MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+            } else {
+                MaterialTheme.typography.bodyMedium
+            },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** "CN=" value of an X.500 subject, or the whole subject when it has none. */
+private fun commonName(subject: String): String {
+    val cn = subject.split(',').firstOrNull { it.trim().startsWith("CN=", ignoreCase = true) }
+    return cn?.substringAfter('=', cn)?.trim()?.trim('"') ?: subject
+}
+
+/** "AA:BB:CC:DD EE:FF:..." with four 4-byte groups per line; 32 bytes become two lines. */
+private fun fingerprintLines(sha256: String): String {
+    val hex = sha256.uppercase(Locale.ROOT).filter { it in '0'..'9' || it in 'A'..'F' }
+    val groups = hex.chunked(8).map { group -> group.chunked(2).joinToString(":") }
+    return groups.chunked(4).joinToString("\n")
+}
+
+/** Delete confirmation (delete-confirm.html); only the saved address and password go away. */
+@Composable
+fun DeleteFolderDialog(server: SmbServer, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    DalbitDialogScrim(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.padding(24.dp).widthIn(max = 400.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column {
+                Text(
+                    text = "${server.name}을(를) 삭제할까요?",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp),
+                )
+                Text(
+                    text = "저장된 주소와 비밀번호가 지워집니다. 서버의 파일은 그대로입니다.",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("취소", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.width(20.dp))
+                    DangerPillButton("삭제", onConfirm)
+                }
+            }
+        }
+    }
 }

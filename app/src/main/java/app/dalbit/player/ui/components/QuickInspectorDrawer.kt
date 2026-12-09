@@ -4,26 +4,45 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import app.dalbit.player.R
 import app.dalbit.player.playback.MediaInfo
 import app.dalbit.player.playback.MediaTrack
 import app.dalbit.player.playback.ShaderPreset
 import app.dalbit.player.playback.SubtitleControls
 import app.dalbit.player.playback.SubtitleEncoding
+import app.dalbit.player.playback.VideoFit
+import app.dalbit.player.ui.theme.DalbitTheme
+
+/** The player keeps its bottom controls clear of the open drawer by this width. */
+val InspectorDrawerWidth = 380.dp
 
 @Composable
 fun QuickInspectorDrawer(
@@ -55,85 +74,83 @@ fun QuickInspectorDrawer(
     displayName: String? = null,
     mediaInfo: MediaInfo? = null,
     onRefreshMediaInfo: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    currentFit: VideoFit = VideoFit.Fit,
+    onSelectFit: (VideoFit) -> Unit = {},
+    initialTab: InspectorTab = InspectorTab.Video,
 ) {
     AnimatedVisibility(
         visible = isOpen,
         enter = slideInHorizontally(initialOffsetX = { it }),
         exit = slideOutHorizontally(targetOffsetX = { it }),
-        modifier = modifier
+        modifier = modifier,
     ) {
-        var selectedTab by remember { mutableStateOf(InspectorTab.Video) }
+        var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
 
-        val drawerShape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
-        Box(
+        LaunchedEffect(Unit) {
+            onRefreshMediaInfo()
+        }
+
+        Row(
             modifier = Modifier
-                .width(360.dp)
+                // Narrow phones (360dp) get the full width instead of overflowing.
+                .widthIn(max = InspectorDrawerWidth)
+                .fillMaxWidth()
                 .fillMaxHeight()
-                .clip(drawerShape)
-                .background(Color(0xEE16161A)) // Dark acrylic glass
-                .border(width = 1.dp, color = Color(0x24FFFFFF), shape = drawerShape)
+                .background(DalbitTheme.colors.glassDrawer)
                 // Keep taps on the drawer from reaching the gesture overlay behind it.
-                .pointerInput(Unit) { detectTapGestures { } }
+                .pointerInput(Unit) { detectTapGestures { } },
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header with title and close button
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.outlineVariant),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End),
+                    ),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 20.dp, end = 8.dp, top = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "인스펙터 (Inspector)",
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
+                        text = "재생 설정",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0x26FFFFFF))
-                            .clickable(onClick = onClose),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("✕", color = Color.White, fontSize = 13.sp)
-                    }
+                    DalbitIconButton(
+                        icon = R.drawable.ic_close,
+                        contentDescription = "재생 설정 닫기",
+                        onClick = onClose,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        iconSize = 20,
+                    )
                 }
 
-                // 4-Tab Navigation Bar
-                Row(
+                SegmentedChoice(
+                    options = InspectorTab.entries,
+                    selected = selectedTab,
+                    label = { tab ->
+                        when (tab) {
+                            InspectorTab.Video -> "영상"
+                            else -> tab.title
+                        }
+                    },
+                    onSelect = { selectedTab = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    InspectorTab.entries.forEach { tab ->
-                        val isSelected = tab == selectedTab
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) Color.White else Color(0x1AFFFFFF))
-                                .clickable { selectedTab = tab }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = tab.title,
-                                color = if (isSelected) Color(0xFF16161A) else Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                            )
-                        }
-                    }
-                }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                )
 
-                HorizontalDivider(color = Color(0x1AFFFFFF), thickness = 1.dp)
-
-                // Tab Content View
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (selectedTab) {
                         InspectorTab.Video -> VideoTabContent(
@@ -142,7 +159,10 @@ fun QuickInspectorDrawer(
                             debandEnabled = debandEnabled,
                             onToggleDeband = onToggleDeband,
                             currentSpeed = currentSpeed,
-                            onSelectSpeed = onSelectSpeed
+                            onSelectSpeed = onSelectSpeed,
+                            currentFit = currentFit,
+                            onSelectFit = onSelectFit,
+                            mediaInfo = mediaInfo,
                         )
                         InspectorTab.Audio -> AudioTabContent(
                             audioTracks = audioTracks,
@@ -151,7 +171,7 @@ fun QuickInspectorDrawer(
                             audioDelaySeconds = audioDelaySeconds,
                             onAudioDelayChange = onAudioDelayChange,
                             volumePercent = volumePercent,
-                            onVolumePercentChange = onVolumePercentChange
+                            onVolumePercentChange = onVolumePercentChange,
                         )
                         InspectorTab.Subtitles -> SubtitlesTabContent(
                             subTracks = subTracks,
@@ -162,13 +182,13 @@ fun QuickInspectorDrawer(
                             onAllowSubtitleFolder = onAllowSubtitleFolder,
                             controls = subtitleControls,
                             onSubDelayChange = onSubDelayChange,
-                            onSelectEncoding = onSelectEncoding
+                            onSelectEncoding = onSelectEncoding,
                         )
                         InspectorTab.Info -> InfoTabContent(
                             mediaUri = mediaUri,
                             displayName = displayName,
                             mediaInfo = mediaInfo,
-                            onRefreshMediaInfo = onRefreshMediaInfo
+                            onRefreshMediaInfo = onRefreshMediaInfo,
                         )
                     }
                 }

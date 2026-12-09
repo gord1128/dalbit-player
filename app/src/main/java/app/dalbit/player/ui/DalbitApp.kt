@@ -3,12 +3,12 @@ package app.dalbit.player.ui
 import android.view.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import app.dalbit.player.playback.PlayerViewModel
+import app.dalbit.player.ui.theme.DalbitTheme
 
 @Composable
 fun DalbitApp(
@@ -45,8 +45,13 @@ fun DalbitApp(
     val skipPrompt by viewModel.skipPrompt.collectAsState()
     val nasServers by nasViewModel.servers.collectAsState()
     val nasBrowser by nasViewModel.browser.collectAsState()
+    val nasSaving by nasViewModel.saving.collectAsState()
+    val nasSaveVersion by nasViewModel.saveVersion.collectAsState()
+    val nasTrustPrompt by nasViewModel.trustPrompt.collectAsState()
+    val nasSaveError by nasViewModel.saveError.collectAsState()
+    val thumbnailCacheBytes by viewModel.thumbnailCacheBytes.collectAsState()
 
-    MaterialTheme {
+    DalbitTheme {
         Box(Modifier.fillMaxSize()) {
             VideoSurface(
                 onSurfaceCreated = onSurfaceCreated,
@@ -72,6 +77,13 @@ fun DalbitApp(
                 onNasGoUp = nasViewModel::goUp,
                 onNasClose = nasViewModel::closeBrowser,
                 onNasOpenVideo = { uri, name -> viewModel.openMedia(uri, name, persistentAccess = true) },
+                nasSaving = nasSaving,
+                nasSaveVersion = nasSaveVersion,
+                nasTrustPrompt = nasTrustPrompt,
+                nasSaveError = nasSaveError,
+                onNasTrustCertificate = nasViewModel::trustCertificate,
+                onNasDismissTrust = nasViewModel::dismissTrust,
+                onNasDismissSaveError = nasViewModel::dismissSaveError,
                 currentShader = shader,
                 onSelectShader = viewModel::selectShader,
                 debandEnabled = deband,
@@ -115,7 +127,10 @@ fun DalbitApp(
                 skipPrompt = skipPrompt,
                 onSkipOpening = viewModel::skipOpening,
                 onDismissSkip = viewModel::dismissSkip,
-                onSkipForward = { viewModel.skipForward() },
+                onNasRetry = nasViewModel::retry,
+                thumbnailCacheBytes = thumbnailCacheBytes,
+                onClearThumbnails = viewModel::clearThumbnails,
+                onSelectFit = viewModel::setFit,
             )
         }
     }

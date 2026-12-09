@@ -4,22 +4,28 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.dalbit.player.R
+import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.TimecodeStyle
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -273,62 +279,126 @@ fun PlayerGestureOverlay(
         ) {
             content()
 
-            // Centered Glass HUD
+            // Floating HUD, top center: same plate material as the player panel.
             AnimatedVisibility(
                 visible = activeHud != HudType.NONE,
                 enter = fadeIn(),
                 exit = fadeOut(),
-                modifier = Modifier.align(Alignment.Center)
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = 32.dp)
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .background(Color(0xCC16161A), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 24.dp, vertical = 16.dp)
+                        .width(260.dp)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(DalbitTheme.colors.glassChip)
+                        .border(1.dp, DalbitTheme.colors.glassBorder, RoundedCornerShape(22.dp))
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val valueStyle = TimecodeStyle.copy(fontSize = 12.sp)
                     when (activeHud) {
                         HudType.BRIGHTNESS -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text("☀", color = Color.White, fontSize = 20.sp)
-                                Text(
-                                    text = "${(localBrightness * 100).toInt()}%",
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
+                            HudIcon(R.drawable.ic_brightness, "밝기")
+                            HudGauge(fraction = localBrightness, volume = false)
+                            Text(
+                                text = "${(localBrightness * 100).toInt()}%",
+                                color = DalbitTheme.colors.onGlassPrimary,
+                                style = valueStyle,
+                                modifier = Modifier.weight(1f),
+                                textAlign = TextAlign.End,
+                            )
                         }
                         HudType.VOLUME -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text("🔊", color = Color.White, fontSize = 20.sp)
-                                Text(
-                                    text = "${(localVolume * 100).toInt()}%",
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
+                            HudIcon(R.drawable.ic_volume_up, "볼륨")
+                            HudGauge(fraction = localVolume, volume = true)
+                            Text(
+                                text = "${(localVolume * 100).toInt()}%",
+                                color = DalbitTheme.colors.onGlassPrimary,
+                                style = valueStyle,
+                                modifier = Modifier.weight(1f),
+                                textAlign = TextAlign.End,
+                            )
                         }
                         HudType.SEEK -> {
+                            HudIcon(
+                                if (seekDeltaText.startsWith("-")) R.drawable.ic_replay_10 else R.drawable.ic_forward_10,
+                                "이동",
+                            )
                             Text(
                                 text = seekDeltaText,
-                                color = Color.White,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                                color = DalbitTheme.colors.onGlassPrimary,
+                                style = valueStyle,
                             )
                         }
                         HudType.NONE -> Unit
                     }
                 }
             }
+        }
+    }
+}
+
+/** 20 dp glyph on the HUD plate; the icon never carries the accent color. */
+@Composable
+private fun HudIcon(@androidx.annotation.DrawableRes icon: Int, contentDescription: String) {
+    Icon(
+        painter = painterResource(icon),
+        contentDescription = contentDescription,
+        tint = DalbitTheme.colors.onGlassPrimary,
+        modifier = Modifier.size(20.dp)
+    )
+}
+
+/**
+ * 150×4 dp gauge. Volume shows a 0–150 % range so the 100 % tick stays visible; the part above
+ * 100 % is the accent color. Brightness is a plain 0–100 % white fill.
+ */
+@Composable
+private fun HudGauge(fraction: Float, volume: Boolean) {
+    val scale = if (volume) 1.5f else 1f
+    Box(
+        modifier = Modifier.width(150.dp).height(10.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(DalbitTheme.colors.scrubberTrack)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth((fraction.coerceIn(0f, 1f) / scale))
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(DalbitTheme.colors.onGlassPrimary)
+        )
+        if (volume && fraction > 1f) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(4.dp)) {
+                val width = maxWidth
+                Box(
+                    modifier = Modifier
+                        .offset(x = width / scale)
+                        .width(width * ((fraction.coerceIn(1f, scale) - 1f) / scale))
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
+        }
+        if (volume) {
+            Box(
+                modifier = Modifier
+                    .offset(x = 150.dp / scale - 0.5.dp)
+                    .width(1.dp)
+                    .height(10.dp)
+                    .background(DalbitTheme.colors.scrubberMarker)
+            )
         }
     }
 }

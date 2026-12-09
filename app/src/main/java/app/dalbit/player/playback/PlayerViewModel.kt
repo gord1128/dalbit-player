@@ -835,11 +835,6 @@ class PlayerViewModel(
         mutableSkipPrompt.value = null
     }
 
-    /** Fixed jump for openings without chapters (a TV opening is about 85 s). */
-    fun skipForward(seconds: Double = 85.0) {
-        seekTo(mutableTimeline.value.positionSeconds + seconds)
-    }
-
     /** Decoded video size for the PiP aspect ratio, or null before the video is known. */
     private fun readVideoSize(): Pair<Int, Int>? {
         val width = controller.property("width")?.toIntOrNull()?.takeIf { it > 0 } ?: return null

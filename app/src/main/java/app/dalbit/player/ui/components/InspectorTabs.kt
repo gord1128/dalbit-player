@@ -1,39 +1,76 @@
 package app.dalbit.player.ui.components
 
+import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import app.dalbit.player.R
 import app.dalbit.player.playback.MediaInfo
 import app.dalbit.player.playback.MediaTrack
 import app.dalbit.player.playback.ShaderPreset
 import app.dalbit.player.playback.SubtitleControls
 import app.dalbit.player.playback.SubtitleEncoding
+import app.dalbit.player.playback.VideoFit
+import app.dalbit.player.ui.theme.DalbitTheme
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 
 enum class InspectorTab(val title: String) {
     Video("비디오"),
     Audio("오디오"),
     Subtitles("자막"),
     Info("정보")
+}
+
+@Composable
+private fun InspectorTabColumn(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        content = content,
+    )
 }
 
 @Composable
@@ -44,47 +81,87 @@ fun VideoTabContent(
     onToggleDeband: (Boolean) -> Unit,
     currentSpeed: Double,
     onSelectSpeed: (Double) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    currentFit: VideoFit = VideoFit.Fit,
+    onSelectFit: (VideoFit) -> Unit = {},
+    mediaInfo: MediaInfo? = null,
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        item {
-            Text("실시간 GLSL 업스케일러", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShaderChip("끄기", currentShader == ShaderPreset.None) { onSelectShader(ShaderPreset.None) }
-                    ShaderChip("AMD FSR", currentShader == ShaderPreset.FSR) { onSelectShader(ShaderPreset.FSR) }
-                    ShaderChip("Qualcomm SGSR", currentShader == ShaderPreset.SGSR) { onSelectShader(ShaderPreset.SGSR) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShaderChip("Anime4K 4K Pure", currentShader == ShaderPreset.Anime4KPure) { onSelectShader(ShaderPreset.Anime4KPure) }
-                    ShaderChip("ArtCNN C4F16", currentShader == ShaderPreset.ArtCNN) { onSelectShader(ShaderPreset.ArtCNN) }
-                }
+    val speeds = listOf(0.75, 1.0, 1.25, 1.5, 2.0)
+    val selectedSpeed = speeds.firstOrNull { abs(it - currentSpeed) < 0.001 } ?: currentSpeed
+    val decoderLabel = when {
+        mediaInfo?.decoder == null -> "확인 중"
+        mediaInfo.softwareDecoding -> "소프트웨어"
+        else -> "하드웨어 (MediaCodec)"
+    }
+    val shaderOptions = listOf(
+        ShaderPreset.None to "업스케일 끄기",
+        ShaderPreset.FSR to "AMD FSR",
+        ShaderPreset.SGSR to "Qualcomm SGSR",
+        ShaderPreset.Anime4KPure to "Anime4K 4K Pure",
+        ShaderPreset.ArtCNN to "ArtCNN C4F16",
+    )
+
+    InspectorTabColumn(modifier = modifier) {
+        GroupedSection(title = "화면 비율") {
+            VideoFit.entries.forEachIndexed { index, fit ->
+                if (index > 0) GroupDivider()
+                GroupRow(
+                    label = fit.label,
+                    selected = fit == currentFit,
+                    onClick = { onSelectFit(fit) },
+                )
             }
         }
 
-        item {
-            Row(
+        Column {
+            SectionHeader("재생 속도")
+            SegmentedChoice(
+                options = speeds,
+                selected = selectedSpeed,
+                label = { speed ->
+                    if (speed == 1.0 || speed == 2.0) String.format(Locale.US, "%.1f", speed)
+                    else speed.toString()
+                },
+                onSelect = onSelectSpeed,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Deband (밴딩 제거)", color = Color.White, fontSize = 14.sp)
-                Switch(checked = debandEnabled, onCheckedChange = onToggleDeband)
-            }
+            )
         }
 
-        item {
-            Text("재생 배속", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0.75, 1.0, 1.25, 1.5, 2.0).forEach { speed ->
-                    ShaderChip("${speed}x", abs(currentSpeed - speed) < 0.001) { onSelectSpeed(speed) }
-                }
+        GroupedSection(title = "디코더") {
+            GroupRow(label = "디코더", value = decoderLabel)
+        }
+
+        GroupedSection(
+            title = "실험 기능",
+            footer = "기기 성능에 따라 끊길 수 있습니다.",
+        ) {
+            shaderOptions.forEachIndexed { index, (preset, label) ->
+                if (index > 0) GroupDivider()
+                GroupRow(
+                    label = label,
+                    selected = currentShader == preset,
+                    onClick = { onSelectShader(preset) },
+                )
             }
+            GroupDivider()
+            GroupRow(
+                label = "밴딩 제거",
+                onClick = { onToggleDeband(!debandEnabled) },
+                trailing = {
+                    Switch(
+                        checked = debandEnabled,
+                        onCheckedChange = onToggleDeband,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            checkedBorderColor = Color.Transparent,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            uncheckedBorderColor = Color.Transparent,
+                        ),
+                    )
+                },
+            )
         }
     }
 }
@@ -100,40 +177,84 @@ fun AudioTabContent(
     onVolumePercentChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        item {
-            Text("오디오 트랙", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
+    val colors = DalbitTheme.colors
+    val clampedVolume = volumePercent.coerceIn(100, 200)
+
+    InspectorTabColumn(modifier = modifier) {
+        GroupedSection(title = "오디오 트랙") {
             if (audioTracks.isEmpty()) {
-                Text("트랙 없음", color = Color.Gray, fontSize = 12.sp)
+                GroupRow(
+                    label = "트랙 없음",
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
-                audioTracks.forEach { track ->
+                audioTracks.forEachIndexed { index, track ->
+                    if (index > 0) GroupDivider()
                     val isSelected = track.id == selectedTrackId || (selectedTrackId == null && track.selected)
-                    TrackRow(track.displayTitle(), isSelected) { onSelectTrack(track.id) }
+                    GroupRow(
+                        label = track.displayTitle(),
+                        selected = isSelected,
+                        onClick = { onSelectTrack(track.id) },
+                    )
                 }
             }
         }
 
-        item {
-            Text("A-V 싱크 (오디오 딜레이)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text("${(audioDelaySeconds * 1000).roundToInt()} ms", color = Color.LightGray, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onAudioDelayChange(audioDelaySeconds - 0.05) }) { Text("-50ms") }
-                Button(onClick = { onAudioDelayChange(0.0) }) { Text("0ms") }
-                Button(onClick = { onAudioDelayChange(audioDelaySeconds + 0.05) }) { Text("+50ms") }
+        GroupedSection(title = "재생") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "볼륨",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.width(12.dp))
+                Slider(
+                    value = clampedVolume.toFloat(),
+                    onValueChange = { onVolumePercentChange(it.roundToInt()) },
+                    valueRange = 100f..200f,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = colors.onGlassPrimary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = colors.scrubberTrack,
+                    ),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${volumePercent}%",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.widthIn(min = 44.dp),
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                )
+                DalbitIconButton(
+                    icon = R.drawable.ic_restart,
+                    contentDescription = "볼륨 초기화",
+                    onClick = { onVolumePercentChange(100) },
+                    tint = MaterialTheme.colorScheme.secondary,
+                    iconSize = 18,
+                    enabled = volumePercent != 100,
+                )
             }
-        }
-
-        item {
-            Text("볼륨 증폭 ($volumePercent%)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Slider(
-                value = volumePercent.toFloat(),
-                onValueChange = { onVolumePercentChange(it.roundToInt()) },
-                valueRange = 100f..200f
+            GroupDivider()
+            GroupRow(
+                label = "싱크",
+                trailing = {
+                    RoundStepper(
+                        value = formatAudioDelay(audioDelaySeconds),
+                        onDecrease = { onAudioDelayChange(audioDelaySeconds - 0.05) },
+                        onIncrease = { onAudioDelayChange(audioDelaySeconds + 0.05) },
+                        decreaseLabel = "오디오 싱크 50밀리초 앞당기기",
+                        increaseLabel = "오디오 싱크 50밀리초 늦추기",
+                    )
+                },
             )
         }
     }
@@ -152,66 +273,98 @@ fun SubtitlesTabContent(
     onSelectEncoding: (SubtitleEncoding) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        item {
-            Text("자막 트랙", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            TrackRow("끄기", selectedSubId == null) { onSelectSub(null) }
-            subTracks.forEach { track ->
-                TrackRow(track.displayTitle(), track.id == selectedSubId) { onSelectSub(track.id) }
-            }
-        }
+    var encodingExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(controls.encodingEnabled) {
+        if (!controls.encodingEnabled) encodingExpanded = false
+    }
 
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onOpenSubtitle) { Text("자막 파일 열기") }
-                Button(onClick = onAllowSubtitleFolder) { Text("자막 폴더 허용") }
-            }
-            if (!subtitleFolderAccess) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "같은 이름의 자막을 자동으로 붙이려면 영상이 있는 폴더(또는 상위 폴더)를 허용하세요.",
-                    color = Color.LightGray,
-                    fontSize = 12.sp,
+    val encodingOptions = listOf(
+        SubtitleEncoding.Auto,
+        SubtitleEncoding.Korean,
+        SubtitleEncoding.Utf8,
+    )
+
+    InspectorTabColumn(modifier = modifier) {
+        GroupedSection(title = "자막 트랙") {
+            GroupRow(
+                label = "끄기",
+                selected = selectedSubId == null,
+                onClick = { onSelectSub(null) },
+            )
+            subTracks.forEach { track ->
+                GroupDivider()
+                GroupRow(
+                    label = track.displayTitle(),
+                    selected = track.id == selectedSubId,
+                    onClick = { onSelectSub(track.id) },
                 )
             }
         }
 
-        item {
-            val delay = controls.delaySeconds
-            Text("자막 싱크", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                if (controls.delayEnabled) String.format(java.util.Locale.US, "%+.1f 초", delay).replace("+0.0", "0.0")
-                else "자막을 켜면 조절할 수 있습니다",
-                color = Color.LightGray,
-                fontSize = 12.sp,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = controls.delayEnabled, onClick = { onSubDelayChange(delay - 0.5) }) { Text("-0.5s") }
-                Button(enabled = controls.delayEnabled, onClick = { onSubDelayChange(0.0) }) { Text("0s") }
-                Button(enabled = controls.delayEnabled, onClick = { onSubDelayChange(delay + 0.5) }) { Text("+0.5s") }
+        GroupedSection {
+            if (controls.delayEnabled) {
+                GroupRow(
+                    label = "싱크",
+                    trailing = {
+                        RoundStepper(
+                            value = formatSubtitleDelay(controls.delaySeconds),
+                            onDecrease = { onSubDelayChange(controls.delaySeconds - 0.5) },
+                            onIncrease = { onSubDelayChange(controls.delaySeconds + 0.5) },
+                            decreaseLabel = "자막 싱크 0.5초 앞당기기",
+                            increaseLabel = "자막 싱크 0.5초 늦추기",
+                        )
+                    },
+                )
+            } else {
+                GroupRow(
+                    label = "싱크",
+                    supporting = "자막을 켜면 조절할 수 있습니다",
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            GroupDivider()
+
+            if (controls.encodingEnabled) {
+                GroupRow(
+                    label = "인코딩",
+                    value = encodingLabel(controls.encoding),
+                    onClick = { encodingExpanded = !encodingExpanded },
+                )
+                if (encodingExpanded) {
+                    encodingOptions.forEach { option ->
+                        GroupDivider()
+                        GroupRow(
+                            label = encodingLabel(option),
+                            selected = controls.encoding == option,
+                            onClick = {
+                                onSelectEncoding(option)
+                                encodingExpanded = false
+                            },
+                        )
+                    }
+                }
+            } else {
+                GroupRow(
+                    label = "인코딩",
+                    supporting = "외부 자막 파일을 고르면 바꿀 수 있습니다",
+                    value = encodingLabel(controls.encoding),
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
-        item {
-            Text("자막 인코딩", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    SubtitleEncoding.Auto to "자동",
-                    SubtitleEncoding.Korean to "CP949",
-                    SubtitleEncoding.Utf8 to "UTF-8",
-                ).forEach { (encoding, label) ->
-                    ShaderChip(label, controls.encoding == encoding, enabled = controls.encodingEnabled) { onSelectEncoding(encoding) }
-                }
-            }
-            if (!controls.encodingEnabled) {
-                Spacer(Modifier.height(6.dp))
-                Text("외부 자막 파일을 고르면 바꿀 수 있습니다", color = Color.LightGray, fontSize = 12.sp)
+        GroupedSection(
+            footer = if (!subtitleFolderAccess) {
+                "같은 이름의 자막을 자동으로 붙이려면 영상이 있는 폴더(또는 상위 폴더)를 허용하세요."
+            } else {
+                null
+            },
+        ) {
+            GroupRow(label = "자막 파일 열기", onClick = onOpenSubtitle)
+            if (!subtitleFolderAccess) {
+                GroupDivider()
+                GroupRow(label = "자막 폴더 허용", onClick = onAllowSubtitleFolder)
             }
         }
     }
@@ -236,100 +389,169 @@ fun InfoTabContent(
         }
     }
 
-    val resolution = mediaInfo?.let { info ->
-        if (info.width != null && info.height != null) "${info.width}×${info.height}" else null
-    } ?: "-"
-    val fps = mediaInfo?.fps?.let { String.format(java.util.Locale.US, "%.3f", it) } ?: "-"
-    val cache = mediaInfo?.cacheSeconds?.let { String.format(java.util.Locale.US, "%.1f초", it) } ?: "-"
+    val colors = DalbitTheme.colors
+    val entries = buildList {
+        displayName?.takeIf { it.isNotBlank() }?.let {
+            add(InfoEntry(label = "파일", value = it))
+        }
+        formatMediaLocation(mediaUri, mediaInfo?.source)?.let {
+            add(InfoEntry(label = "위치", value = it))
+        }
+        mediaInfo?.let { info ->
+            if (info.width != null && info.height != null && info.width > 0 && info.height > 0) {
+                add(InfoEntry(label = "해상도", value = "${info.width}×${info.height}", tabular = true))
+            }
+        }
+        mediaInfo?.fps?.let {
+            add(InfoEntry(label = "프레임", value = String.format(Locale.US, "%.3f fps", it), tabular = true))
+        }
+        mediaInfo?.videoFormat?.takeIf { it.isNotBlank() }?.let {
+            add(InfoEntry(label = "영상 코덱", value = formatVideoCodec(it)))
+        }
+        mediaInfo?.decoder?.let { decoder ->
+            add(
+                InfoEntry(
+                    label = "디코더",
+                    value = if (mediaInfo.softwareDecoding) "소프트웨어" else "하드웨어",
+                    supporting = if (mediaInfo.softwareDecoding) "CPU" else decoder,
+                ),
+            )
+        }
+        mediaInfo?.pixelFormat?.takeIf { it.isNotBlank() }?.let {
+            add(InfoEntry(label = "픽셀 형식", value = it))
+        }
+        mediaInfo?.cacheSeconds?.let {
+            add(InfoEntry(label = "캐시", value = String.format(Locale.US, "%.1f초", it), tabular = true))
+        }
+    }
 
-    Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text("미디어 스트림 정보", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-
+    InspectorTabColumn(modifier = modifier) {
         if (mediaInfo?.softwareDecoding == true) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x33FF6B4A))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(colors.warningContainer)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text("SW 디코딩", color = Color(0xFFFFB4A0), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "하드웨어 디코더가 이 형식을 지원하지 않아 CPU로 디코딩 중",
-                    color = Color.LightGray,
-                    fontSize = 11.sp,
+                    text = "SW 디코딩",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.onWarningContainer,
+                )
+                Text(
+                    text = "하드웨어 디코더가 이 형식을 지원하지 않아 CPU로 디코딩 중",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
-        InfoItem("파일명", displayName ?: "-")
-        InfoItem("경로", mediaUri ?: "-")
-        InfoItem("출처", mediaInfo?.source ?: "-")
-        InfoItem("디코더", mediaInfo?.decoder?.let { if (it == "no") "소프트웨어(CPU)" else it } ?: "확인 중")
-        InfoItem("코덱", mediaInfo?.videoFormat ?: "-")
-        InfoItem("해상도", resolution)
-        InfoItem("프레임", fps)
-        InfoItem("픽셀 형식", mediaInfo?.pixelFormat ?: "-")
-        InfoItem("버퍼", cache)
-    }
-}
-
-@Composable
-private fun InfoItem(label: String, value: String) {
-    Column {
-        Text(label, color = Color.Gray, fontSize = 11.sp)
-        Text(value, color = Color.White, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
-    }
-}
-
-@Composable
-private fun ShaderChip(text: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(
-                when {
-                    selected && enabled -> Color.White
-                    selected -> Color(0x33FFFFFF)
-                    else -> Color(0x26FFFFFF)
+        GroupedSection {
+            if (entries.isEmpty()) {
+                GroupRow(
+                    label = "스트림 정보를 확인하는 중…",
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                entries.forEachIndexed { index, entry ->
+                    if (index > 0) GroupDivider()
+                    InfoTableRow(entry)
                 }
-            )
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = text,
-            color = when {
-                selected && enabled -> Color(0xFF16161A)
-                selected -> Color(0x99FFFFFF)
-                enabled -> Color.White
-                else -> Color(0x66FFFFFF)
-            },
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-        )
+            }
+        }
     }
 }
 
+private data class InfoEntry(
+    val label: String,
+    val value: String,
+    val supporting: String? = null,
+    val tabular: Boolean = false,
+)
+
 @Composable
-private fun TrackRow(title: String, selected: Boolean, onClick: () -> Unit) {
+private fun InfoTableRow(entry: InfoEntry) {
+    val colors = DalbitTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) Color(0x33FFFFFF) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = (if (selected) "✓ " else "   ") + title,
-            color = if (selected) Color.White else Color.LightGray,
-            fontSize = 13.sp
+            text = entry.label,
+            modifier = Modifier.width(120.dp),
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+            color = colors.textTertiary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.value,
+                style = if (entry.tabular) {
+                    MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (entry.supporting != null) {
+                Text(
+                    text = entry.supporting,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+private fun formatAudioDelay(seconds: Double): String =
+    String.format(Locale.US, "%+.2f초", seconds)
+        .replace("+0.00", "0.00")
+        .replace("-0.00", "0.00")
+
+private fun formatSubtitleDelay(seconds: Double): String =
+    String.format(Locale.US, "%+.1f초", seconds)
+        .replace("+0.0", "0.0")
+        .replace("-0.0", "0.0")
+
+private fun encodingLabel(encoding: SubtitleEncoding): String = when (encoding) {
+    SubtitleEncoding.Auto -> "자동"
+    SubtitleEncoding.Korean -> "CP949"
+    SubtitleEncoding.Utf8 -> "UTF-8"
+}
+
+private fun formatVideoCodec(raw: String): String = when (raw.trim().lowercase(Locale.US)) {
+    "h264", "avc1" -> "H.264"
+    "hevc", "h265" -> "HEVC"
+    "av1" -> "AV1"
+    "vp9" -> "VP9"
+    else -> raw.trim().uppercase(Locale.US)
+}
+
+private fun formatMediaLocation(mediaUri: String?, source: String?): String? {
+    val fallback = source?.let { if (it == "로컬") "이 기기" else it }?.takeIf { it.isNotBlank() }
+    if (mediaUri.isNullOrBlank()) return fallback
+    val uri = runCatching { Uri.parse(mediaUri) }.getOrNull() ?: return fallback
+    return when (uri.scheme?.lowercase(Locale.US)) {
+        "content", "file" -> "이 기기"
+        "smb", "dav", "davs", "http", "https" -> {
+            val host = uri.host?.takeIf { it.isNotBlank() }
+            val folder = uri.pathSegments.dropLast(1).filter { it.isNotBlank() }.joinToString("/")
+            listOfNotNull(host, folder.takeIf { it.isNotBlank() })
+                .joinToString(" · ")
+                .ifBlank { fallback ?: "" }
+                .ifBlank { null }
+        }
+        else -> fallback
     }
 }
