@@ -41,8 +41,9 @@ class NativeShaderSmokeTest {
         try {
             shell("logcat -c")
             val uri = InstrumentationRegistry.getArguments().getString("mediaUri") ?: Uri.fromFile(file).toString()
-            val intent = Intent(context, app.dalbit.player.MainActivity::class.java)
-                .setData(Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // MainActivity only opens media delivered as ACTION_VIEW ("open with" from other apps).
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri), context, app.dalbit.player.MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ActivityScenario.launch<app.dalbit.player.MainActivity>(intent).use {
                 val deadline = SystemClock.elapsedRealtime() + 20000
                 while (NativeMpv.playbackStatus() != PlaybackStatus.Playing && SystemClock.elapsedRealtime() < deadline)
