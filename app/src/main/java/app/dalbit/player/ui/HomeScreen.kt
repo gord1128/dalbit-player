@@ -136,6 +136,7 @@ fun HomeScreen(
     thumbnailCacheBytes: Long = 0L,
     onClearThumbnails: () -> Unit = {},
     onSelectFit: (VideoFit) -> Unit = {},
+    shaderFallbackNotice: String? = null,
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
@@ -508,6 +509,7 @@ fun HomeScreen(
                 isOpen = inspectorOpen,
                 currentShader = currentShader,
                 onSelectShader = onSelectShader,
+                shaderFallbackNotice = shaderFallbackNotice,
                 debandEnabled = debandEnabled,
                 onToggleDeband = onToggleDeband,
                 onClose = { inspectorOpen = false; interact() },

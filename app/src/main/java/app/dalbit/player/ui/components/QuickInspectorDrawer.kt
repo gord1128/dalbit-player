@@ -78,6 +78,7 @@ fun QuickInspectorDrawer(
     currentFit: VideoFit = VideoFit.Fit,
     onSelectFit: (VideoFit) -> Unit = {},
     initialTab: InspectorTab = InspectorTab.Video,
+    shaderFallbackNotice: String? = null,
 ) {
     AnimatedVisibility(
         visible = isOpen,
@@ -163,6 +164,7 @@ fun QuickInspectorDrawer(
                             currentFit = currentFit,
                             onSelectFit = onSelectFit,
                             mediaInfo = mediaInfo,
+                            shaderFallbackNotice = shaderFallbackNotice,
                         )
                         InspectorTab.Audio -> AudioTabContent(
                             audioTracks = audioTracks,

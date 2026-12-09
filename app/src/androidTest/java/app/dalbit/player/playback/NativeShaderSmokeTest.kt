@@ -17,9 +17,7 @@ class NativeShaderSmokeTest {
     @Test fun none_plays_without_shader_algorithms() = verify(ShaderPreset.None, emptyList())
     @Test fun fsr_executes_easu_and_rcas() = verify(ShaderPreset.FSR, listOf("(EASU)", "(RCAS)"))
     @Test fun anime4k_executes_restore_and_upscale() = verify(ShaderPreset.Anime4K, listOf("Restore", "Upscale"))
-    @Test fun sgsr_executes_super_resolution() = verify(ShaderPreset.SGSR, listOf("Snapdragon Game Super Resolution"))
     @Test fun anime4k_pure_executes_restore_and_upscale() = verify(ShaderPreset.Anime4KPure, listOf("Restore", "Upscale"))
-    @Test fun artcnn_executes_conv_passes() = verify(ShaderPreset.ArtCNN, listOf("ArtCNN", "conv2d"))
 
     private fun shell(command: String): String {
         val descriptor = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)

@@ -30,6 +30,7 @@ fun DalbitApp(
     inPip: Boolean = false,
 ) {
     val shader by viewModel.shader.collectAsState()
+    val shaderFallbackNotice by viewModel.shaderFallbackNotice.collectAsState()
     val deband by viewModel.deband.collectAsState()
     val state by viewModel.state.collectAsState()
     val timeline by viewModel.timeline.collectAsState()
@@ -86,6 +87,7 @@ fun DalbitApp(
                 onNasDismissSaveError = nasViewModel::dismissSaveError,
                 currentShader = shader,
                 onSelectShader = viewModel::selectShader,
+                shaderFallbackNotice = shaderFallbackNotice,
                 debandEnabled = deband,
                 onToggleDeband = viewModel::setDeband,
                 onTogglePlayback = viewModel::togglePlayback,

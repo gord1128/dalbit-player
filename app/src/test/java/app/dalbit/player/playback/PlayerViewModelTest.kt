@@ -764,6 +764,123 @@ class PlayerViewModelTest {
         assertEquals(false, viewModel.touchLocked.value)
     }
 
+    @Test
+    fun `anime4k stays active on 24fps video`() {
+        val controller = FakePlaybackController()
+        controller.properties["container-fps"] = "23.976"
+        val applied = mutableListOf<Pair<ShaderPreset, Boolean>>()
+        val viewModel = PlayerViewModel(controller, applyShader = { preset, deband ->
+            applied.add(preset to deband)
+            true
+        })
+        play(viewModel, controller, video)
+
+        viewModel.selectShader(ShaderPreset.Anime4K)
+
+        assertEquals(ShaderPreset.Anime4K, viewModel.shader.value)
+        assertEquals(listOf(ShaderPreset.Anime4K to false), applied)
+        org.junit.Assert.assertNull(viewModel.shaderFallbackNotice.value)
+    }
+
+    @Test
+    fun `anime4k falls back to fsr on 60fps video while keeping the selected preset`() {
+        val controller = FakePlaybackController()
+        controller.properties["container-fps"] = "60"
+        val applied = mutableListOf<Pair<ShaderPreset, Boolean>>()
+        val viewModel = PlayerViewModel(controller, applyShader = { preset, deband ->
+            applied.add(preset to deband)
+            true
+        })
+        play(viewModel, controller, video)
+
+        viewModel.selectShader(ShaderPreset.Anime4K)
+        assertEquals(ShaderPreset.Anime4K, viewModel.shader.value)
+        assertEquals("60fps 영상이라 FSR로 재생 중", viewModel.shaderFallbackNotice.value)
+
+        viewModel.setDeband(true)
+        viewModel.selectShader(ShaderPreset.Anime4KPure)
+        assertEquals(ShaderPreset.Anime4KPure, viewModel.shader.value)
+        assertEquals("60fps 영상이라 FSR로 재생 중", viewModel.shaderFallbackNotice.value)
+        assertEquals(
+            listOf(
+                ShaderPreset.FSR to false,
+                ShaderPreset.FSR to true,
+                ShaderPreset.FSR to true,
+            ),
+            applied,
+        )
+    }
+
+    @Test
+    fun `anime4k falls back to fsr when speed exceeds 35 effective fps and restores when slowed`() {
+        val controller = FakePlaybackController()
+        controller.properties["estimated-vf-fps"] = "30"
+        val applied = mutableListOf<ShaderPreset>()
+        val viewModel = PlayerViewModel(controller, applyShader = { preset, _ ->
+            applied.add(preset)
+            true
+        })
+        play(viewModel, controller, video)
+
+        viewModel.selectShader(ShaderPreset.Anime4K)
+        assertEquals(listOf(ShaderPreset.Anime4K), applied)
+        org.junit.Assert.assertNull(viewModel.shaderFallbackNotice.value)
+
+        viewModel.setSpeed(2.0)
+        assertEquals(ShaderPreset.Anime4K, viewModel.shader.value)
+        assertEquals(listOf(ShaderPreset.Anime4K, ShaderPreset.FSR), applied)
+        assertEquals("2배속(60fps) 재생이라 FSR로 재생 중", viewModel.shaderFallbackNotice.value)
+
+        viewModel.setSpeed(1.0)
+        assertEquals(ShaderPreset.Anime4K, viewModel.shader.value)
+        assertEquals(listOf(ShaderPreset.Anime4K, ShaderPreset.FSR, ShaderPreset.Anime4K), applied)
+        org.junit.Assert.assertNull(viewModel.shaderFallbackNotice.value)
+    }
+
+    @Test
+    fun `anime4k restores when opening a 24fps file after a 60fps file`() {
+        val controller = FakePlaybackController()
+        controller.properties["container-fps"] = "60"
+        val applied = mutableListOf<ShaderPreset>()
+        val viewModel = PlayerViewModel(controller, applyShader = { preset, _ ->
+            applied.add(preset)
+            true
+        })
+        play(viewModel, controller, video)
+
+        viewModel.selectShader(ShaderPreset.Anime4K)
+        assertEquals(ShaderPreset.Anime4K, viewModel.shader.value)
+        assertEquals(listOf(ShaderPreset.FSR), applied)
+        assertEquals("60fps 영상이라 FSR로 재생 중", viewModel.shaderFallbackNotice.value)
+
+        controller.properties["container-fps"] = "24"
+        play(viewModel, controller, Uri.parse("content://media/external/video/media/9"))
+        assertEquals(ShaderPreset.Anime4K, viewModel.shader.value)
+        assertEquals(listOf(ShaderPreset.FSR, ShaderPreset.Anime4K), applied)
+        org.junit.Assert.assertNull(viewModel.shaderFallbackNotice.value)
+    }
+
+    @Test
+    fun `late fps discovery triggers fsr fallback on subsequent poll`() {
+        val controller = FakePlaybackController()
+        val applied = mutableListOf<ShaderPreset>()
+        val viewModel = PlayerViewModel(controller, applyShader = { preset, _ ->
+            applied.add(preset)
+            true
+        })
+        play(viewModel, controller, video)
+
+        viewModel.selectShader(ShaderPreset.Anime4K)
+        assertEquals(listOf(ShaderPreset.Anime4K), applied)
+        org.junit.Assert.assertNull(viewModel.shaderFallbackNotice.value)
+
+        controller.properties["estimated-vf-fps"] = "59.94"
+        viewModel.refreshPlaybackState()
+        assertEquals(ShaderPreset.Anime4K, viewModel.shader.value)
+        assertEquals(listOf(ShaderPreset.Anime4K, ShaderPreset.FSR), applied)
+        assertEquals("60fps 영상이라 FSR로 재생 중", viewModel.shaderFallbackNotice.value)
+    }
+
     private fun play(viewModel: PlayerViewModel, controller: FakePlaybackController, uri: Uri, persistent: Boolean = false) {
         viewModel.openMedia(uri, "movie.mkv", persistent)
         idle()

@@ -274,26 +274,6 @@
       ]
     },
     {
-      "id": "artcnn",
-      "name": "ArtCNN",
-      "version": "",
-      "license": "MIT",
-      "url": "https://github.com/Artoriuz/ArtCNN",
-      "files": [
-        "artcnn.txt"
-      ]
-    },
-    {
-      "id": "sgsr",
-      "name": "Snapdragon Game Super Resolution",
-      "version": "",
-      "license": "BSD-3-Clause",
-      "url": "https://github.com/SnapdragonStudios/snapdragon-gsr",
-      "files": [
-        "sgsr.txt"
-      ]
-    },
-    {
       "id": "material-symbols",
       "name": "Material Symbols (icons)",
       "version": "",

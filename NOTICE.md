@@ -54,8 +54,6 @@ APK에 포함된 FFmpeg가 `--enable-gpl --enable-version3`으로 빌드되므�
 |---|---|---|---|---|
 | AMD FidelityFX Super Resolution 1.0 (GLSL port) | - | MIT | <https://github.com/GPUOpen-Effects/FidelityFX-FSR> | `fsr.txt` |
 | Anime4K | - | MIT (some files Unlicense) | <https://github.com/bloc97/Anime4K> | `anime4k.txt`, `anime4k-unlicense.txt` |
-| ArtCNN | - | MIT | <https://github.com/Artoriuz/ArtCNN> | `artcnn.txt` |
-| Snapdragon Game Super Resolution | - | BSD-3-Clause | <https://github.com/SnapdragonStudios/snapdragon-gsr> | `sgsr.txt` |
 | Material Symbols (icons) | - | Apache-2.0 | <https://github.com/google/material-design-icons> | `apache-2.0.txt` |
 
 ## 테스트 자료

@@ -51,6 +51,8 @@ class PlayerViewModel(
         /** Resume point and recent-list progress are saved this often while playing (crash safety). */
         const val PROGRESS_INTERVAL_MS = 10_000L
         const val REPLAY_GRACE_MS = 1_500L
+        /** Anime4K falls back to FSR above this effective frame rate (video fps * playback speed). */
+        const val ANIME4K_MAX_EFFECTIVE_FPS = 35.0
     }
 
     private val subtitles = SubtitleSession(controller, library)
@@ -200,17 +202,81 @@ class PlayerViewModel(
     val subtitleFolderAccess: StateFlow<Boolean> = mutableSubtitleFolderAccess.asStateFlow()
     private val mutableShader = MutableStateFlow(ShaderPreset.None)
     private val mutableDeband = MutableStateFlow(false)
+    private val mutableShaderFallbackNotice = MutableStateFlow<String?>(null)
     val shader: StateFlow<ShaderPreset> = mutableShader.asStateFlow()
     val deband: StateFlow<Boolean> = mutableDeband.asStateFlow()
+    /** Non-null when an Anime4K selection is temporarily running FSR due to effective frame rate. */
+    val shaderFallbackNotice: StateFlow<String?> = mutableShaderFallbackNotice.asStateFlow()
+    private var appliedShader: ShaderPreset = ShaderPreset.None
+    private var videoFps: Double? = null
 
     fun selectShader(preset: ShaderPreset) {
-        if (applyShader(preset, mutableDeband.value)) mutableShader.value = preset
-        else mutableControlError.value = "셰이더를 적용할 수 없습니다"
+        if (isPlayable() && videoFps == null) videoFps = readVideoFps()
+        val target = effectiveShaderFor(preset)
+        if (applyShader(target, mutableDeband.value)) {
+            mutableShader.value = preset
+            appliedShader = target
+            mutableShaderFallbackNotice.value = fallbackNoticeFor(preset, target)
+        } else {
+            mutableControlError.value = "셰이더를 적용할 수 없습니다"
+        }
     }
 
     fun setDeband(enabled: Boolean) {
-        if (applyShader(mutableShader.value, enabled)) mutableDeband.value = enabled
-        else mutableControlError.value = "Deband를 적용할 수 없습니다"
+        val target = effectiveShaderFor(mutableShader.value)
+        if (applyShader(target, enabled)) {
+            mutableDeband.value = enabled
+            appliedShader = target
+            mutableShaderFallbackNotice.value = fallbackNoticeFor(mutableShader.value, target)
+        } else {
+            mutableControlError.value = "밴딩 제거를 적용할 수 없습니다"
+        }
+    }
+
+    private fun ShaderPreset.isAnime4K(): Boolean =
+        this == ShaderPreset.Anime4K || this == ShaderPreset.Anime4KPure
+
+    /** Source frame rate from mpv (`container-fps`, falling back to `estimated-vf-fps`), or null before known. */
+    private fun readVideoFps(): Double? =
+        listOf("container-fps", "estimated-vf-fps").firstNotNullOfOrNull { name ->
+            controller.property(name)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+        }
+
+    private fun effectiveShaderFor(preset: ShaderPreset): ShaderPreset {
+        val fps = videoFps ?: return preset
+        return if (preset.isAnime4K() && fps * mutableOptions.value.speed > ANIME4K_MAX_EFFECTIVE_FPS) {
+            ShaderPreset.FSR
+        } else {
+            preset
+        }
+    }
+
+    private fun fallbackNoticeFor(selected: ShaderPreset, effective: ShaderPreset): String? {
+        if (!selected.isAnime4K() || effective != ShaderPreset.FSR) return null
+        val fps = videoFps ?: return null
+        val speed = mutableOptions.value.speed
+        val effectiveFps = (fps * speed).roundToInt()
+        return if (fps > ANIME4K_MAX_EFFECTIVE_FPS) {
+            "${fps.roundToInt()}fps 영상이라 FSR로 재생 중"
+        } else {
+            "${formatSpeed(speed)}배속(${effectiveFps}fps) 재생이라 FSR로 재생 중"
+        }
+    }
+
+    private fun formatSpeed(speed: Double): String =
+        String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
+
+    private fun syncEffectiveShader() {
+        val selected = mutableShader.value
+        val target = effectiveShaderFor(selected)
+        if (target != appliedShader) {
+            if (!applyShader(target, mutableDeband.value)) {
+                mutableShaderFallbackNotice.value = fallbackNoticeFor(selected, appliedShader)
+                return
+            }
+            appliedShader = target
+        }
+        mutableShaderFallbackNotice.value = fallbackNoticeFor(selected, appliedShader)
     }
 
     private var pendingMedia: Pair<Uri, String>? = null
@@ -498,6 +564,12 @@ class PlayerViewModel(
         }
         // The size arrives with the first decoded frame, often a few polls after the file loaded.
         if (playable && mutableVideoSize.value == null) mutableVideoSize.value = readVideoSize()
+        if (playable && videoFps == null) {
+            readVideoFps()?.let { fps ->
+                videoFps = fps
+                syncEffectiveShader()
+            }
+        }
     }
 
     /** watch-later restored this file's options before playback began; show them, re-apply its fit, and resume from the library when it did not. */
@@ -509,6 +581,8 @@ class PlayerViewModel(
             volume = controller.property("volume")?.toDoubleOrNull()?.roundToInt() ?: current.volume,
             audioDelay = controller.property("audio-delay")?.toDoubleOrNull() ?: current.audioDelay,
         )
+        videoFps = readVideoFps()
+        syncEffectiveShader()
         // panscan/keepaspect are global in mpv: the previous file's fit would leak otherwise.
         applyFit(current.fit)
         val timeline = controller.timeline()
@@ -686,8 +760,12 @@ class PlayerViewModel(
     fun setSpeed(speed: Double) {
         if (!speed.isFinite()) return
         val value = speed.coerceIn(0.25, 4.0)
-        if (controller.setOption("speed", decimal(value))) mutableOptions.value = mutableOptions.value.copy(speed = value)
-        else mutableControlError.value = "배속을 바꿀 수 없습니다"
+        if (controller.setOption("speed", decimal(value))) {
+            mutableOptions.value = mutableOptions.value.copy(speed = value)
+            syncEffectiveShader()
+        } else {
+            mutableControlError.value = "배속을 바꿀 수 없습니다"
+        }
     }
 
     fun setVolume(percent: Int) {
@@ -754,9 +832,7 @@ class PlayerViewModel(
             videoFormat = controller.property("video-format"),
             width = controller.property("width")?.toIntOrNull(),
             height = controller.property("height")?.toIntOrNull(),
-            fps = listOf("container-fps", "estimated-vf-fps").firstNotNullOfOrNull { name ->
-                controller.property(name)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
-            },
+            fps = readVideoFps(),
             pixelFormat = controller.property("video-params/pixelformat"),
             source = when (uri.scheme) {
                 "smb" -> "네트워크 폴더 (SMB)"
@@ -861,6 +937,8 @@ class PlayerViewModel(
         replayUntil = 0L
         pendingResumeSeconds = null
         mutableVideoSize.value = null
+        videoFps = null
+        mutableShaderFallbackNotice.value = null
     }
 
     fun setSubtitlePosition(position: Int) {

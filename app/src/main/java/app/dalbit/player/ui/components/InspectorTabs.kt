@@ -85,6 +85,7 @@ fun VideoTabContent(
     currentFit: VideoFit = VideoFit.Fit,
     onSelectFit: (VideoFit) -> Unit = {},
     mediaInfo: MediaInfo? = null,
+    shaderFallbackNotice: String? = null,
 ) {
     val speeds = listOf(0.75, 1.0, 1.25, 1.5, 2.0)
     val selectedSpeed = speeds.firstOrNull { abs(it - currentSpeed) < 0.001 } ?: currentSpeed
@@ -94,11 +95,10 @@ fun VideoTabContent(
         else -> "하드웨어 (MediaCodec)"
     }
     val shaderOptions = listOf(
-        ShaderPreset.None to "업스케일 끄기",
-        ShaderPreset.FSR to "AMD FSR",
-        ShaderPreset.SGSR to "Qualcomm SGSR",
-        ShaderPreset.Anime4KPure to "Anime4K 4K Pure",
-        ShaderPreset.ArtCNN to "ArtCNN C4F16",
+        ShaderOption(ShaderPreset.None, "끄기", "기본 확대만 사용"),
+        ShaderOption(ShaderPreset.FSR, "FSR", "가볍고 발열이 적음"),
+        ShaderOption(ShaderPreset.Anime4K, "Anime4K", "선 복원 + 확대, 발열이 큼"),
+        ShaderOption(ShaderPreset.Anime4KPure, "Anime4K (단순)", "링잉 억제 패스 없이 선 복원 + 확대, 발열이 큼"),
     )
 
     InspectorTabColumn(modifier = modifier) {
@@ -132,18 +132,21 @@ fun VideoTabContent(
         }
 
         GroupedSection(
-            title = "실험 기능",
-            footer = "기기 성능에 따라 끊길 수 있습니다.",
+            title = "업스케일",
+            footer = shaderFallbackNotice,
         ) {
-            shaderOptions.forEachIndexed { index, (preset, label) ->
+            shaderOptions.forEachIndexed { index, option ->
                 if (index > 0) GroupDivider()
                 GroupRow(
-                    label = label,
-                    selected = currentShader == preset,
-                    onClick = { onSelectShader(preset) },
+                    label = option.label,
+                    supporting = option.supporting,
+                    selected = currentShader == option.preset,
+                    onClick = { onSelectShader(option.preset) },
                 )
             }
-            GroupDivider()
+        }
+
+        GroupedSection {
             GroupRow(
                 label = "밴딩 제거",
                 onClick = { onToggleDeband(!debandEnabled) },
@@ -165,6 +168,12 @@ fun VideoTabContent(
         }
     }
 }
+
+private data class ShaderOption(
+    val preset: ShaderPreset,
+    val label: String,
+    val supporting: String,
+)
 
 @Composable
 fun AudioTabContent(
