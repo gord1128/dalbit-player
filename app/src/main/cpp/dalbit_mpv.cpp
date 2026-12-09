@@ -680,6 +680,9 @@ bool allowed_option(const std::string& name, const std::string& value) {
     if (name == "mute" || name == "keepaspect" || name == "deband") return value == "yes" || value == "no";
     if (name == "loop-file") return value == "inf" || value == "no";
     if (name == "glsl-shaders" || name == "video-aspect-override") return true;
+    // Luma upscaler: mpv's default and its higher-quality built-ins, compared against shader upscalers.
+    if (name == "scale")
+        return value == "lanczos" || value == "spline36" || value == "ewa_lanczos" || value == "ewa_lanczossharp";
     if (name == "sub-ass-override")
         return value == "yes" || value == "no" || value == "force" || value == "scale" || value == "strip";
     // Encoding aliases remain provisional until Korean SMI device verification.
