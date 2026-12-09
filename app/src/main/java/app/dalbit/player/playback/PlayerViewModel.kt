@@ -59,6 +59,8 @@ class PlayerViewModel(
     private var hostGeneration = 0L
     private var hostStarted = false
     private var pausePendingLoad = false
+    /** Position captured by [captureBeforeHidden]; stopHost skips a second capture of the same frame. */
+    private var hiddenCapturePosition: Double? = null
     private val surfaceController: SurfacePlaybackController?
         get() = controller as? SurfacePlaybackController
 
@@ -82,10 +84,11 @@ class PlayerViewModel(
             audioFocus.onUserPaused()
             val statusBeforePause = controller.playbackStatus()
             if (statusBeforePause == PlaybackStatus.Playing || statusBeforePause == PlaybackStatus.Paused) {
-                // Before the surface goes: mpv can only screenshot while a video output exists.
-                captureThumbnail()
+                // Covers leaving from PiP; when leaving full screen, onPause already took this frame.
+                if (hiddenCapturePosition != mutableTimeline.value.positionSeconds) captureThumbnail()
                 persistProgress()
             }
+            hiddenCapturePosition = null
             controller.setPaused(true)
             // The next poll only runs after onStart; the state must not claim playback until then
             // (PiP auto-enter, the media session and keep-screen-on read it).
@@ -117,6 +120,19 @@ class PlayerViewModel(
     fun detachSurface(token: Long) {
         if (token != hostGeneration) return
         surfaceController?.detachSurface()
+    }
+
+    /**
+     * Activity onPause while leaving the app: the last frame must be taken now, because by onStop
+     * mpv's video output is already gone on some devices (Galaxy Tab S8) and the screenshot fails.
+     */
+    fun captureBeforeHidden(token: Long) {
+        if (token != hostGeneration) return
+        val status = controller.playbackStatus()
+        if (status == PlaybackStatus.Playing || status == PlaybackStatus.Paused) {
+            captureThumbnail()
+            hiddenCapturePosition = mutableTimeline.value.positionSeconds
+        }
     }
 
     override fun onCleared() {
@@ -778,8 +794,8 @@ class PlayerViewModel(
     fun pause() {
         if (mutableState.value !is PlaybackState.Ready) return
         audioFocus.onUserPaused()
-        // A paused frame is what the user saw last; the surface may be gone by onStop.
-        captureThumbnail()
+        // No capture here: a 4K frame takes ~150–250 ms on the main thread. Closing, switching and
+        // leaving the app (captureBeforeHidden, stopHost) capture instead.
         controller.setPaused(true)
     }
 

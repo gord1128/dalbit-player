@@ -132,6 +132,12 @@ class MainActivity : ComponentActivity() {
         updatePipParams()
     }
 
+    override fun onPause() {
+        // PiP keeps showing the video, so only a real exit takes the last frame here.
+        if (!isChangingConfigurations && !isInPictureInPictureMode) viewModel.captureBeforeHidden(hostToken)
+        super.onPause()
+    }
+
     override fun onStop() {
         stateHandler.removeCallbacks(refreshPlaybackState)
         if (becomingNoisyReceiverRegistered) {
