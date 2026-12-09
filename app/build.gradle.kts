@@ -61,6 +61,12 @@ android {
     }
 
     buildTypes {
+        // Debug installs beside the release app, so instrumented tests (which uninstall the
+        // tested package afterwards) never wipe the everyday app's folders and history.
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
