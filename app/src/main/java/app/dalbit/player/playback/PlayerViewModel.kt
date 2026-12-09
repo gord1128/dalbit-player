@@ -846,11 +846,6 @@ class PlayerViewModel(
         seekTo(target.endSeconds)
     }
 
-    fun dismissSkip() {
-        skipDismissed = true
-        mutableSkipPrompt.value = null
-    }
-
     /** Decoded video size for the PiP aspect ratio, or null before the video is known. */
     private fun readVideoSize(): Pair<Int, Int>? {
         val width = controller.property("width")?.toIntOrNull()?.takeIf { it > 0 } ?: return null

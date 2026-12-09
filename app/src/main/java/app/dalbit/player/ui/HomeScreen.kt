@@ -1,6 +1,10 @@
 package app.dalbit.player.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -91,7 +95,6 @@ fun HomeScreen(
     onSetTouchLocked: (Boolean) -> Unit = {},
     skipPrompt: SkipTarget? = null,
     onSkipOpening: () -> Unit = {},
-    onDismissSkip: () -> Unit = {},
     currentShader: app.dalbit.player.playback.ShaderPreset = app.dalbit.player.playback.ShaderPreset.None,
     onSelectShader: (app.dalbit.player.playback.ShaderPreset) -> Unit = {},
     debandEnabled: Boolean = false,
@@ -338,11 +341,14 @@ fun HomeScreen(
             val displayName = ready?.displayName ?: ended?.displayName
             val mediaUri = ready?.uri ?: ended?.uri
             val skip = skipPrompt
-            // The opening offer retires itself after eight seconds unless the engine already does.
-            LaunchedEffect(skip?.label, skip?.startSeconds, skip?.endSeconds) {
+            // The offer fades out after eight seconds; showing the controls during the opening brings
+            // it back. Re-entering the opening (seeking back into it) starts a fresh offer.
+            var skipOfferExpired by remember(mediaKey) { mutableStateOf(false) }
+            LaunchedEffect(skip) {
+                skipOfferExpired = false
                 if (skip != null) {
                     delay(8000)
-                    onDismissSkip()
+                    skipOfferExpired = true
                 }
             }
 
@@ -474,34 +480,33 @@ fun HomeScreen(
                 }
             }
 
-            if (skip != null && !inPip && !locked && !inspectorOpen) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        // Measured above safeDrawingPadding, the capsule height already includes the bottom inset.
-                        .then(
-                            if (oscOuterHeightPx > 0) {
-                                Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
-                            } else {
-                                Modifier.safeDrawingPadding()
-                            }
-                        )
-                        .padding(
-                            end = capsuleRightInset,
-                            // 16 dp above the panel; 40 dp above the safe area when the panel is hidden.
-                            bottom = if (oscOuterHeightPx > 0) {
-                                with(density) { oscOuterHeightPx.toDp() } - 8.dp
-                            } else {
-                                40.dp
-                            },
-                        )
-                ) {
-                    OverlayPillButton(
-                        text = skip.label,
-                        onClick = onSkipOpening,
-                        trailingIcon = R.drawable.ic_skip_next,
-                    )
-                }
+            val skipVisible = skip != null && !inPip && !locked && !inspectorOpen &&
+                (!skipOfferExpired || capsuleActuallyVisible)
+            // Kept through the fade-out, after the prompt itself is already null.
+            var shownSkip by remember(mediaKey) { mutableStateOf<SkipTarget?>(null) }
+            if (skip != null) shownSkip = skip
+            // One anchor, the panel's right edge: 16 dp above the panel, or 40 dp above the safe area
+            // when it is hidden. The capsule height is measured outside safeDrawingPadding, so it
+            // already includes the bottom inset. The chip glides between the two heights.
+            val bottomInset = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
+            val skipBottom by animateDpAsState(
+                if (oscOuterHeightPx > 0) with(density) { oscOuterHeightPx.toDp() } - 8.dp else bottomInset + 40.dp,
+                label = "skipBottom",
+            )
+            AnimatedVisibility(
+                visible = skipVisible,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                    .padding(end = capsuleRightInset, bottom = skipBottom),
+            ) {
+                OverlayPillButton(
+                    text = shownSkip?.label.orEmpty(),
+                    onClick = onSkipOpening,
+                    trailingIcon = R.drawable.ic_skip_next,
+                )
             }
 
             if (!inPip && !locked) app.dalbit.player.ui.components.QuickInspectorDrawer(

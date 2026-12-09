@@ -126,7 +126,6 @@ fun DalbitApp(
                 onSetTouchLocked = viewModel::setTouchLocked,
                 skipPrompt = skipPrompt,
                 onSkipOpening = viewModel::skipOpening,
-                onDismissSkip = viewModel::dismissSkip,
                 onNasRetry = nasViewModel::retry,
                 thumbnailCacheBytes = thumbnailCacheBytes,
                 onClearThumbnails = viewModel::clearThumbnails,
