@@ -5,7 +5,7 @@ APK에 포함된 FFmpeg가 `--enable-gpl --enable-version3`으로 빌드되므�
 
 ## 대응 소스 (Corresponding Source)
 
-- 앱 소스: <https://github.com/gord1128/vela-player> — 배포한 APK와 같은 커밋(릴리스 태그)을 기준으로 합니다.
+- 앱 소스: <https://github.com/gord1128/dalbit-player> — 배포한 APK와 같은 커밋(릴리스 태그)을 기준으로 합니다.
 - 네이티브 라이브러리는 `native/build-libmpv.sh`로 다시 만들 수 있습니다. 이 스크립트는 [mpv-android](https://github.com/mpv-android/mpv-android) 빌드 스크립트 커밋 `3018d47277d5b3ca02acdd96466f261c1d23ee08`을 `native/vendor/mpv-android`에 두고, 그 `download-deps.sh`가 받는 의존성 중 아래를 고정 커밋으로 체크아웃합니다.
   - dav1d `c0f2fe3`, FFmpeg `fc4960b`, libass `fadc390`, libplacebo `8222476`, mpv `9ce79bc`
   - 나머지 버전은 mpv-android `buildscripts/include/depinfo.sh`를 따릅니다: lua 5.2.4, libunibreak 7.0, HarfBuzz 14.2.0, FriBidi 1.0.16, FreeType 2.14.3, Mbed TLS 3.6.6, libxml2 2.15.3, Fontconfig 2.17.1.

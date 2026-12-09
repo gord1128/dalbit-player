@@ -21,7 +21,7 @@ import app.dalbit.player.ui.components.GroupDivider
 import app.dalbit.player.ui.components.GroupRow
 import app.dalbit.player.ui.components.GroupedSection
 
-private const val SOURCE_URL = "https://github.com/gord1128/vela-player"
+private const val SOURCE_URL = "https://github.com/gord1128/dalbit-player"
 
 @Composable
 internal fun SettingsPane(

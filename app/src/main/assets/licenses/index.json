@@ -2,7 +2,7 @@
   "app": {
     "name": "달빛 (Dalbit)",
     "license": "GPL-3.0-or-later",
-    "sourceUrl": "https://github.com/gord1128/vela-player",
+    "sourceUrl": "https://github.com/gord1128/dalbit-player",
     "licenseFile": "dalbit-gpl3.txt"
   },
   "components": [

@@ -59,7 +59,7 @@ private const val LicensesAssetDir = "licenses"
 private const val LicenseIndexAsset = "$LicensesAssetDir/index.json"
 private const val DefaultAppName = "달빛 (Dalbit)"
 private const val DefaultAppLicense = "GPL-3.0-or-later"
-private const val DefaultSourceUrl = "https://github.com/gord1128/vela-player"
+private const val DefaultSourceUrl = "https://github.com/gord1128/dalbit-player"
 private const val AppNotice =
     "이 앱은 GNU General Public License v3.0 이상에 따라 배포되는 자유 소프트웨어이며, " +
         "FFmpeg·libmpv 등 오픈소스 구성 요소를 포함합니다."

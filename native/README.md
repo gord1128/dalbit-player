@@ -65,7 +65,7 @@ the selected reference build before compiling.
 ## Licensing
 
 Dalbit's corresponding source is published at
-<https://github.com/gord1128/vela-player>. The reference project is MIT licensed,
+<https://github.com/gord1128/dalbit-player>. The reference project is MIT licensed,
 but its build output combines libmpv and multiple third-party components. Before
 any Dalbit distribution, inventory the exact licenses for every built dependency
 and include all required notices — see [`../NOTICE.md`](../NOTICE.md).
