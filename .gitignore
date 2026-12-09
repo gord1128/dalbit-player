@@ -7,3 +7,11 @@ local.properties
 *.iml
 native/vendor/
 .native-build/
+keystore.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+.kotlin/
+.DS_Store
+*.log

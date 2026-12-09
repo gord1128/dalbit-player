@@ -1,4 +1,4 @@
-#!/opt/homebrew/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
 readonly project_root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -6,7 +6,7 @@ readonly vendor_root="$project_root/native/vendor/mpv-android"
 readonly build_root="${DALBIT_NATIVE_BUILD_ROOT:-$project_root/.native-build}"
 readonly source_root="$build_root/mpv-android"
 readonly runtime_lib_root="$build_root/runtime-libs/arm64-v8a"
-readonly sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+readonly sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-${HOME}/Library/Android/sdk}}"
 readonly ndk_version="29.0.14206865"
 readonly reference_revision="3018d47277d5b3ca02acdd96466f261c1d23ee08"
 
@@ -48,6 +48,7 @@ git -C deps/dav1d checkout --detach c0f2fe3
 git -C deps/ffmpeg checkout --detach fc4960b
 git -C deps/libass checkout --detach fadc390
 git -C deps/libplacebo checkout --detach 8222476
+git -C deps/libplacebo submodule update --init --recursive
 git -C deps/mpv checkout --detach 9ce79bc
 
 case "${1:-build}" in

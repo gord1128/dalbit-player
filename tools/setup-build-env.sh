@@ -3,7 +3,7 @@ set -euo pipefail
 
 readonly REQUIRED_JDK_MAJOR="21"
 readonly REQUIRED_NDK_VERSION="29.0.14206865"
-readonly DEFAULT_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+readonly DEFAULT_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-${HOME}/Library/Android/sdk}}"
 readonly HOMEBREW_JDK_DIR="/opt/homebrew/opt/openjdk@21"
 
 check_jdk() {
