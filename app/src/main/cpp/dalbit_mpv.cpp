@@ -437,6 +437,24 @@ Java_app_dalbit_player_playback_NativeMpv_nativeDeleteWatchLater(JNIEnv*, jobjec
     return mpv_command(mpv, command) >= 0 ? JNI_TRUE : JNI_FALSE;
 }
 
+// Writes the current video frame (without subtitles or OSD) to `path` as PNG. Synchronous: returns
+// once mpv has written the file or failed. Uncompressed 8-bit PNG keeps the call short, since the
+// caller blocks on it right before the file is unloaded; Kotlin shrinks and re-encodes it later.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_dalbit_player_playback_NativeMpv_nativeScreenshot(JNIEnv* env, jobject, jstring path) {
+    std::lock_guard<std::mutex> lock(mpv_mutex);
+    if (!initialized() || path == nullptr) return JNI_FALSE;
+    const char* value = env->GetStringUTFChars(path, nullptr);
+    if (value == nullptr) return JNI_FALSE;
+    mpv_set_property_string(mpv, "screenshot-format", "png");
+    mpv_set_property_string(mpv, "screenshot-png-compression", "0");
+    mpv_set_property_string(mpv, "screenshot-high-bit-depth", "no");
+    const char* command[] = {"screenshot-to-file", value, "video", nullptr};
+    const bool written = mpv_command(mpv, command) >= 0;
+    env->ReleaseStringUTFChars(path, value);
+    return written ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_app_dalbit_player_playback_NativeMpv_nativeSetPaused(JNIEnv*, jobject, jboolean paused) {
     std::lock_guard<std::mutex> lock(mpv_mutex);

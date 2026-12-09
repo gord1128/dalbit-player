@@ -43,15 +43,59 @@ class PlayerViewModelTest {
     }
 
     @Test
-    fun `a missing NAS setup is explained on the failure screen`() {
+    fun `a missing network folder setup is explained on the failure screen`() {
         val controller = FakePlaybackController()
         val viewModel = PlayerViewModel(controller, prepareSmb = { _, _ ->
-            throw app.dalbit.player.net.SmbSetupException("NAS 비밀번호가 없습니다")
+            throw app.dalbit.player.net.SmbSetupException("네트워크 폴더 비밀번호가 없습니다")
         })
         val uri = Uri.parse("smb://nas/Storage/movie.mkv")
         viewModel.openMedia(uri, "movie.mkv")
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(PlaybackState.Failed(uri, "movie.mkv", "NAS 비밀번호가 없습니다"), viewModel.state.value)
+        assertEquals(PlaybackState.Failed(uri, "movie.mkv", "네트워크 폴더 비밀번호가 없습니다"), viewModel.state.value)
+    }
+
+    @Test
+    fun `webdav media is prepared through the network stream`() {
+        val controller = FakePlaybackController()
+        val proxy = Uri.parse("http://127.0.0.1:8920/token/davs/nas%3A5006/video/anime/ep01.mkv")
+        val viewModel = PlayerViewModel(controller, prepareSmb = { _, _ ->
+            app.dalbit.player.net.SmbStreamResult(proxy, emptyList())
+        })
+        val source = Uri.parse("davs://nas:5006/video/anime/ep01.mkv")
+        viewModel.openMedia(source, "ep01.mkv")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(proxy), controller.loadedUris)
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Ready(source, "ep01.mkv", true), viewModel.state.value)
+    }
+
+    @Test
+    fun `dav without a stream preparer explains the missing network connection`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        val uri = Uri.parse("dav://nas:5005/video/ep01.mkv")
+        viewModel.openMedia(uri, "ep01.mkv")
+        assertEquals(PlaybackState.Failed(uri, "ep01.mkv", "네트워크 폴더에 연결할 수 없습니다"), viewModel.state.value)
+        assertEquals(emptyList<Uri>(), controller.loadedUris)
+    }
+
+    @Test
+    fun `the info tab labels the network folder protocol`() {
+        fun sourceLabel(uri: String): String? {
+            val controller = FakePlaybackController()
+            val viewModel = PlayerViewModel(controller, prepareSmb = { _, _ ->
+                app.dalbit.player.net.SmbStreamResult(Uri.parse("http://127.0.0.1:8920/token/x.mkv"), emptyList())
+            })
+            viewModel.openMedia(Uri.parse(uri), "ep01.mkv")
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            controller.status = PlaybackStatus.Playing
+            viewModel.refreshPlaybackState()
+            viewModel.refreshMediaInfo()
+            return viewModel.mediaInfo.value?.source
+        }
+        assertEquals("네트워크 폴더 (SMB)", sourceLabel("smb://nas/Storage/ep01.mkv"))
+        assertEquals("네트워크 폴더 (WebDAV)", sourceLabel("davs://nas:5006/video/ep01.mkv"))
     }
 
     @Test
@@ -468,6 +512,43 @@ class PlayerViewModelTest {
         val recent = viewModel.recent.value.single()
         // A temporary grant (e.g. a file manager's VIEW intent) must not replace the URI that can be reopened later.
         assertEquals(video.toString(), recent.uri)
+    }
+
+    @Test
+    fun `the same file opened through another URI resumes from the library position`() {
+        val library = library()
+        val key = "local:primary/Movies/movie.mkv"
+        library.save(RecentMedia(key, video.toString(), "movie.mkv", positionSeconds = 50.0, durationSeconds = 1440.0))
+        val controller = FakePlaybackController()
+        controller.time = PlaybackTimeline(positionSeconds = 0.0, durationSeconds = 1440.0, seekable = true)
+        val viewModel = PlayerViewModel(controller, library = library, mediaKey = { key })
+        play(viewModel, controller, Uri.parse("content://media/external/video/media/7"))
+        assertEquals(listOf(50.0), controller.seeks)
+        // The fallback is a single seek, not a correction repeated on every poll.
+        viewModel.refreshPlaybackState()
+        assertEquals(listOf(50.0), controller.seeks)
+    }
+
+    @Test
+    fun `a restored or finished file is not seeked back`() {
+        val library = library()
+        val key = "local:primary/Movies/movie.mkv"
+        // Same URI: mpv's own watch-later already restored the position, so the fallback must not move it.
+        library.save(RecentMedia(key, video.toString(), "movie.mkv", positionSeconds = 50.0, durationSeconds = 1440.0))
+        val controller = FakePlaybackController()
+        controller.time = PlaybackTimeline(positionSeconds = 50.0, durationSeconds = 1440.0, seekable = true)
+        val viewModel = PlayerViewModel(controller, library = library, mediaKey = { key })
+        play(viewModel, controller, video)
+        assertEquals(emptyList<Double>(), controller.seeks)
+
+        // Watched to the end: the next opening starts over instead of resuming at the end.
+        library.save(RecentMedia(key, video.toString(), "movie.mkv", positionSeconds = 1440.0,
+            durationSeconds = 1440.0, completed = true))
+        val fresh = FakePlaybackController()
+        fresh.time = PlaybackTimeline(positionSeconds = 0.0, durationSeconds = 1440.0, seekable = true)
+        val reopened = PlayerViewModel(fresh, library = library, mediaKey = { key })
+        play(reopened, fresh, video)
+        assertEquals(emptyList<Double>(), fresh.seeks)
     }
 
     @Test

@@ -52,6 +52,8 @@ internal class LibMpvPlaybackController(
 
     override fun stop(): Boolean = initialized && native.stop()
 
+    override fun screenshotToFile(path: String): Boolean = initialized && native.screenshotToFile(path)
+
     override fun property(name: String): String? = if (initialized) native.property(name) else null
 
     override fun chapters(): List<MediaChapter> = if (initialized) native.chapters() else emptyList()

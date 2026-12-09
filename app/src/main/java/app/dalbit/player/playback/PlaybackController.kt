@@ -28,6 +28,8 @@ interface PlaybackController {
     fun deleteWatchLater(): Boolean = false
     /** Detaches the loaded file from the engine, leaving it idle (e.g. when the player closes). */
     fun stop(): Boolean = false
+    /** Writes the frame on screen (no subtitles) to [path] while a file is loaded; the extension picks the format. */
+    fun screenshotToFile(path: String): Boolean = false
     /** An engine property as mpv formats it, or null when unavailable. */
     fun property(name: String): String? = null
     fun chapters(): List<MediaChapter> = emptyList()

@@ -52,6 +52,25 @@ class PlaybackLibrary(context: Context) {
     @Synchronized
     fun remove(key: String) { hidden.add(key); persist() }
 
+    /**
+     * Records a captured thumbnail for an existing entry without touching its order or visibility,
+     * so a capture finishing late never reorders the list or revives a removed entry.
+     */
+    @Synchronized
+    fun setThumbnail(key: String, path: String): Boolean {
+        val current = records[key] ?: return false
+        records[key] = current.copy(thumbnailPath = path)
+        persist()
+        return true
+    }
+
+    /** Forgets every thumbnail path (the files were deleted) without reordering the list. */
+    @Synchronized
+    fun clearThumbnails() {
+        records.replaceAll { _, media -> media.copy(thumbnailPath = null) }
+        persist()
+    }
+
     private fun persist() {
         val array = JSONArray()
         records.values.forEach { array.put(encodeMedia(it)) }
@@ -61,6 +80,7 @@ class PlaybackLibrary(context: Context) {
         .put("key", value.key).put("uri", value.uri).put("name", value.name).put("position", value.positionSeconds)
         .put("duration", value.durationSeconds).put("completed", value.completed).put("updated", value.updatedAt)
         .put("persistent", value.persistentAccess)
+        .put("thumb", value.thumbnailPath)
         .put("settings", encodeSettings(value.settings))
 
     private fun decodeMedia(value: JSONObject): RecentMedia {
@@ -72,6 +92,7 @@ class PlaybackLibrary(context: Context) {
             durationSeconds = value.optDouble("duration").takeIf { it.isFinite() && it > 0 },
             completed = value.optBoolean("completed"), updatedAt = value.optLong("updated"),
             persistentAccess = value.optBoolean("persistent"),
+            thumbnailPath = value.optString("thumb").takeIf { it.isNotBlank() },
             settings = decodeSettings(value.optJSONObject("settings") ?: JSONObject()),
         )
     }

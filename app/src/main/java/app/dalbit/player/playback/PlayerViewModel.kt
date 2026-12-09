@@ -3,6 +3,7 @@ package app.dalbit.player.playback
 import android.net.Uri
 import android.view.Surface
 import androidx.lifecycle.viewModelScope
+import app.dalbit.player.net.NETWORK_SCHEMES
 import app.dalbit.player.net.SmbSetupException
 import app.dalbit.player.net.SmbStreamResult
 import app.dalbit.player.subtitles.SidecarFile
@@ -10,8 +11,10 @@ import app.dalbit.player.subtitles.SidecarResult
 import java.nio.charset.Charset
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +26,7 @@ data class EpisodeNav(val previous: Episode? = null, val next: Episode? = null)
 
 class PlayerViewModel(
     private val controller: PlaybackController,
-    /** Connects to the NAS and returns the local stream URL plus its normalized sidecars (charset per source). */
+    /** Connects to the network folder and returns the local stream URL plus its normalized sidecars (charset per source). */
     private val prepareSmb: (suspend (Uri, (String) -> Charset?) -> SmbStreamResult)? = null,
     private val closeSmb: () -> Unit = {},
     private val applyShader: (ShaderPreset, Boolean) -> Boolean = { _, _ -> false },
@@ -38,6 +41,8 @@ class PlayerViewModel(
     private val listEpisodes: (suspend (Uri, String) -> List<Episode>)? = null,
     /** Per-video memory and the recent list; null keeps nothing between openings. */
     private val library: PlaybackLibrary? = null,
+    /** Last-frame thumbnails for the recent list; null disables capturing. */
+    private val thumbnails: ThumbnailStore? = null,
     /** Identifies the same file across URIs (MediaKeys); the default keeps the URI itself. */
     private val mediaKey: (Uri) -> String = { it.toString() },
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
@@ -77,6 +82,8 @@ class PlayerViewModel(
             audioFocus.onUserPaused()
             val statusBeforePause = controller.playbackStatus()
             if (statusBeforePause == PlaybackStatus.Playing || statusBeforePause == PlaybackStatus.Paused) {
+                // Before the surface goes: mpv can only screenshot while a video output exists.
+                captureThumbnail()
                 persistProgress()
             }
             controller.setPaused(true)
@@ -142,6 +149,8 @@ class PlayerViewModel(
     /** Library key of the media being opened or played. */
     private var currentKey: String? = null
     private var lastProgressSave = 0L
+    /** Library position to seek to once, when the engine did not restore this file's own watch-later. */
+    private var pendingResumeSeconds: Double? = null
     private val mutableOptions = MutableStateFlow(PlaybackOptions())
     private val mutableMediaInfo = MutableStateFlow<MediaInfo?>(null)
     private val mutableRecent = MutableStateFlow(library?.recent().orEmpty())
@@ -150,10 +159,16 @@ class PlayerViewModel(
     private val mutableVideoSize = MutableStateFlow<Pair<Int, Int>?>(null)
     /** Decoded video size for the PiP aspect ratio; null until the decoder reports it. */
     val videoSize: StateFlow<Pair<Int, Int>?> = mutableVideoSize.asStateFlow()
-    /** Whether the current media's URI stays readable later (persisted grant, folder grant or NAS). */
+    /** Whether the current media's URI stays readable later (persisted grant, folder grant or network folder). */
     private var currentPersistent = false
     /** Recently opened videos, newest first. */
     val recent: StateFlow<List<RecentMedia>> = mutableRecent.asStateFlow()
+    private val mutableThumbnailBytes = MutableStateFlow(0L)
+    /** Size of the thumbnail cache, for the settings screen. */
+    val thumbnailCacheBytes: StateFlow<Long> = mutableThumbnailBytes.asStateFlow()
+    init {
+        refreshThumbnailBytes()
+    }
     private var sidecarJob: Job? = null
     private var rescanJob: Job? = null
     private var encodingJob: Job? = null
@@ -194,6 +209,7 @@ class PlayerViewModel(
         // mpv no longer saves on its own when another file replaces this one; the old file must also stop
         // now, not when the new one loads (SMB preparation or a failure could leave it playing unseen).
         if (controller.playbackStatus().let { it == PlaybackStatus.Playing || it == PlaybackStatus.Paused }) {
+            captureThumbnail()
             persistProgress()
             controller.setPaused(true)
             // Requested again before the next load; a failed opening must not keep it.
@@ -211,7 +227,7 @@ class PlayerViewModel(
         currentKey = key
         val record = library?.find(key)
         // A temporary grant must not replace a reopenable URI of the same file.
-        val persistent = persistentAccess || uri.scheme == "smb"
+        val persistent = persistentAccess || uri.scheme in NETWORK_SCHEMES
         val keepOld = record != null && record.persistentAccess && !persistent
         currentPersistent = persistent
         library?.update(key, uri.toString(), displayName) {
@@ -234,10 +250,12 @@ class PlayerViewModel(
         episodeJob?.cancel()
         mutableEpisodes.value = EpisodeNav()
         resetPlayerControls()
-        if (uri.scheme == "smb") {
+        // watch-later only matches the same URI; a file reopened elsewhere resumes from the library instead.
+        pendingResumeSeconds = record?.takeIf { !it.completed && it.positionSeconds > 1.0 }?.positionSeconds
+        if (uri.scheme in NETWORK_SCHEMES) {
             val prepare = prepareSmb
             if (prepare == null) {
-                mutableState.value = PlaybackState.Failed(uri, displayName, "SMB 연결을 준비할 수 없습니다")
+                mutableState.value = PlaybackState.Failed(uri, displayName, "네트워크 폴더에 연결할 수 없습니다")
                 return
             }
             preparationJob = viewModelScope.launch {
@@ -255,7 +273,7 @@ class PlayerViewModel(
                     throw e
                 } catch (e: Exception) {
                     if (generation == mediaGeneration) {
-                        val message = (e as? SmbSetupException)?.message ?: "SMB 영상을 열 수 없습니다"
+                        val message = (e as? SmbSetupException)?.message ?: "네트워크 폴더 영상을 열 수 없습니다"
                         mutableState.value = PlaybackState.Failed(uri, displayName, message)
                     }
                 }
@@ -413,7 +431,7 @@ class PlayerViewModel(
             },
             onFailure = {
                 audioFocus.abandonFocus()
-                if (uri.scheme == "smb") closeSmb()
+                if (uri.scheme in NETWORK_SCHEMES) closeSmb()
                 mutableState.value = PlaybackState.Failed(uri, displayName, "이 영상을 열 수 없습니다")
             },
         )
@@ -442,7 +460,7 @@ class PlayerViewModel(
             PlaybackStatus.Empty, PlaybackStatus.Failed -> {
                 acceptedMedia = null
                 audioFocus.abandonFocus()
-                if (uri.scheme == "smb") closeSmb()
+                if (uri.scheme in NETWORK_SCHEMES) closeSmb()
                 PlaybackState.Failed(uri, displayName, "이 영상을 열 수 없습니다")
             }
         }
@@ -466,7 +484,7 @@ class PlayerViewModel(
         if (playable && mutableVideoSize.value == null) mutableVideoSize.value = readVideoSize()
     }
 
-    /** watch-later restored this file's options before playback began; show them and re-apply its fit. */
+    /** watch-later restored this file's options before playback began; show them, re-apply its fit, and resume from the library when it did not. */
     private fun onBecamePlayable() {
         lastProgressSave = clock()
         val current = mutableOptions.value
@@ -477,7 +495,15 @@ class PlayerViewModel(
         )
         // panscan/keepaspect are global in mpv: the previous file's fit would leak otherwise.
         applyFit(current.fit)
-        openingTarget = ChapterSkip.findOpening(controller.chapters(), controller.timeline().durationSeconds)
+        val timeline = controller.timeline()
+        // mpv did not restore this URI's own watch-later: resume from the library position once, if it is still at the start.
+        val resume = pendingResumeSeconds
+        pendingResumeSeconds = null
+        if (resume != null && timeline.canSeek && timeline.positionSeconds < 1.0) {
+            val duration = timeline.durationSeconds
+            if (duration == null || resume < duration - 1.0) controller.seekTo(resume)
+        }
+        openingTarget = ChapterSkip.findOpening(controller.chapters(), timeline.durationSeconds)
         skipDismissed = false
     }
 
@@ -494,6 +520,53 @@ class PlayerViewModel(
                 durationSeconds = timeline.durationSeconds ?: it.durationSeconds,
                 completed = false,
             )
+        }
+    }
+
+    /**
+     * Saves the frame on screen as the current video's thumbnail. mpv writes the full frame
+     * synchronously (uncompressed PNG, so it is quick) because the file is about to be unloaded;
+     * shrinking and storing happen on the IO dispatcher.
+     */
+    private fun captureThumbnail() {
+        val store = thumbnails ?: return
+        val key = currentKey ?: return
+        if (acceptedMedia == null) return
+        val frame = store.newFrameFile()
+        if (!controller.screenshotToFile(frame.path)) {
+            frame.delete()
+            return
+        }
+        val generation = thumbnailGeneration
+        viewModelScope.launch {
+            val path = withContext(Dispatchers.IO) { runCatching { store.finish(key, frame) }.getOrNull() } ?: return@launch
+            // Cleared meanwhile, or the entry is gone: the new file must not outlive that.
+            if (generation != thumbnailGeneration || library?.setThumbnail(key, path) != true) {
+                withContext(Dispatchers.IO) { store.remove(path) }
+                return@launch
+            }
+            publishRecent()
+            refreshThumbnailBytes()
+        }
+    }
+
+    /** Bumped by [clearThumbnails] so captures still in flight discard their result. */
+    private var thumbnailGeneration = 0L
+
+    private fun refreshThumbnailBytes() {
+        val store = thumbnails ?: return
+        viewModelScope.launch { mutableThumbnailBytes.value = withContext(Dispatchers.IO) { store.sizeBytes() } }
+    }
+
+    /** Deletes every thumbnail; the recent list falls back to plain rows until the next capture. */
+    fun clearThumbnails() {
+        val store = thumbnails ?: return
+        thumbnailGeneration++
+        library?.clearThumbnails()
+        publishRecent()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.clear() }
+            mutableThumbnailBytes.value = 0L
         }
     }
 
@@ -521,8 +594,15 @@ class PlayerViewModel(
     }
 
     fun removeRecent(key: String) {
+        val thumbnail = library?.find(key)?.thumbnailPath
         library?.remove(key)
         publishRecent()
+        val store = thumbnails ?: return
+        if (thumbnail == null) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.remove(thumbnail) }
+            refreshThumbnailBytes()
+        }
     }
 
     /** The opened URI may differ from the folder listing's (picker vs tree URI), so a name match also counts. */
@@ -552,13 +632,16 @@ class PlayerViewModel(
         mutableEpisodes.value.next?.let(::openEpisode)
     }
 
-    // Listed episodes come from a folder grant or the NAS, so they can be reopened later.
+    // Listed episodes come from a folder grant or a network folder, so they can be reopened later.
     private fun openEpisode(episode: Episode) = openMedia(episode.uri, episode.name, persistentAccess = true)
 
     /** Leaves the player for the home screen; the engine pauses and unloads the file so no stream stays open. */
     fun closeMedia() {
         val status = controller.playbackStatus()
-        if (status == PlaybackStatus.Playing || status == PlaybackStatus.Paused) persistProgress()
+        if (status == PlaybackStatus.Playing || status == PlaybackStatus.Paused) {
+            captureThumbnail()
+            persistProgress()
+        }
         preparationJob?.cancel()
         sidecarJob?.cancel()
         rescanJob?.cancel()
@@ -660,7 +743,8 @@ class PlayerViewModel(
             },
             pixelFormat = controller.property("video-params/pixelformat"),
             source = when (uri.scheme) {
-                "smb" -> "SMB"
+                "smb" -> "네트워크 폴더 (SMB)"
+                "dav", "davs" -> "네트워크 폴더 (WebDAV)"
                 "content", "file" -> "로컬"
                 else -> "네트워크"
             },
@@ -694,6 +778,8 @@ class PlayerViewModel(
     fun pause() {
         if (mutableState.value !is PlaybackState.Ready) return
         audioFocus.onUserPaused()
+        // A paused frame is what the user saw last; the surface may be gone by onStop.
+        captureThumbnail()
         controller.setPaused(true)
     }
 
@@ -767,6 +853,7 @@ class PlayerViewModel(
         openingTarget = null
         skipDismissed = false
         replayUntil = 0L
+        pendingResumeSeconds = null
         mutableVideoSize.value = null
     }
 

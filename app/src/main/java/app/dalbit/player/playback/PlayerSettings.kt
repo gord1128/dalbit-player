@@ -31,6 +31,8 @@ data class RecentMedia(
     val updatedAt: Long = System.currentTimeMillis(),
     val persistentAccess: Boolean = false,
     val settings: MediaSettings = MediaSettings(),
+    /** Downscaled last frame shown in "이어서 보기"; absolute path in the app cache, null until captured. */
+    val thumbnailPath: String? = null,
 )
 
 /** Engine-side playback options shown in the inspector. */

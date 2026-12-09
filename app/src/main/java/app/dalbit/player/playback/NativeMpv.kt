@@ -25,6 +25,8 @@ internal interface NativeMpvBridge {
     fun saveWatchLater(): Boolean = false
     fun deleteWatchLater(): Boolean = false
     fun stop(): Boolean = false
+    /** Writes the current frame (no subtitles) to [path]; the extension picks the image format. */
+    fun screenshotToFile(path: String): Boolean = false
     fun property(name: String): String? = null
     fun chapters(): List<MediaChapter> = emptyList()
 }
@@ -168,6 +170,9 @@ internal object NativeMpv : NativeMpvBridge {
 
     override fun stop(): Boolean = loadFailure == null && nativeStop()
 
+    override fun screenshotToFile(path: String): Boolean =
+        loadFailure == null && '\u0000' !in path && nativeScreenshot(path)
+
     override fun property(name: String): String? =
         if (loadFailure != null || '\u0000' in name) null
         else nativeGetProperty(name)?.toString(Charsets.UTF_8)?.takeIf { it.isNotEmpty() }
@@ -196,6 +201,7 @@ internal object NativeMpv : NativeMpvBridge {
     private external fun nativeSaveWatchLater(): Boolean
     private external fun nativeDeleteWatchLater(): Boolean
     private external fun nativeStop(): Boolean
+    private external fun nativeScreenshot(path: String): Boolean
     private external fun nativeGetProperty(name: String): ByteArray?
     private external fun nativeLoad(uri: String): Boolean
     private external fun nativeSetPaused(paused: Boolean): Boolean

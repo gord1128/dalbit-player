@@ -182,6 +182,7 @@ class MainActivity : ComponentActivity() {
                                 if (uri.scheme in NETWORK_SCHEMES) smb.listVideos(uri) else sidecars.listVideos(uri, name)
                             },
                             library = PlaybackLibrary(appContext),
+                            thumbnails = app.dalbit.player.playback.ThumbnailStore(File(appContext.cacheDir, "thumbs")),
                             mediaKey = { uri -> app.dalbit.player.data.MediaKeys.of(appContext, uri) },
                         )
                     }
