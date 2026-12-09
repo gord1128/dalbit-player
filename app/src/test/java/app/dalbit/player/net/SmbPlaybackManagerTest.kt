@@ -3,6 +3,7 @@ package app.dalbit.player.net
 import android.content.Context
 import android.net.Uri
 import app.dalbit.player.data.CredentialRepository
+import app.dalbit.player.data.FolderProtocol
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.data.SmbServerStore
 import app.dalbit.player.subtitles.SidecarCache
@@ -67,20 +68,40 @@ class SmbPlaybackManagerTest {
         credentials.savePassword("smb:${server.id}", password.toCharArray())
     }
 
+    private fun saveWebDavServer(
+        id: String = "w1",
+        share: String = "video/anime",
+        port: Int = 5006,
+        secure: Boolean = true,
+    ): SmbServer {
+        val server = SmbServer(
+            id = id,
+            name = "WebDAV",
+            host = "nas",
+            port = port,
+            share = share,
+            username = "user",
+            protocol = FolderProtocol.WEBDAV,
+            secure = secure,
+        )
+        servers.save(server)
+        return server
+    }
+
     private fun stagingDirs(): List<File> =
         fontsDirectory.parentFile?.listFiles().orEmpty().filter { it.name.startsWith(fontsDirectory.name + ".staging") }
 
-    private fun manager(factory: (SmbConfig) -> SmbDataSource): SmbPlaybackManager =
+    private fun manager(factory: RemoteClientFactory): SmbPlaybackManager =
         SmbPlaybackManager(servers, credentials, cache, serverPort = 0, clientFactory = factory)
 
     @Test
     fun `missing server settings fail with a setup message`() = runBlocking {
-        val manager = manager { FakeSmbDataSource(emptyMap()) }
+        val manager = manager { _, _ -> FakeSmbDataSource(emptyMap()) }
         try {
             val error = runCatching {
                 manager.prepareSmbStream(Uri.parse("smb://nas/Storage/movie.mkv"), { null })
             }.exceptionOrNull()
-            assertEquals("NAS 설정이 없습니다", (error as SmbSetupException).message)
+            assertEquals("네트워크 폴더 설정이 없습니다", (error as SmbSetupException).message)
         } finally {
             manager.release()
         }
@@ -89,12 +110,12 @@ class SmbPlaybackManagerTest {
     @Test
     fun `missing password fails with a setup message`() = runBlocking {
         saveServer()
-        val manager = manager { FakeSmbDataSource(mapOf("movie.mkv" to ByteArray(4))) }
+        val manager = manager { _, _ -> FakeSmbDataSource(mapOf("movie.mkv" to ByteArray(4))) }
         try {
             val error = runCatching {
                 manager.prepareSmbStream(Uri.parse("smb://nas/Storage/movie.mkv"), { null })
             }.exceptionOrNull()
-            assertEquals("NAS 비밀번호가 없습니다", (error as SmbSetupException).message)
+            assertEquals("네트워크 폴더 비밀번호가 없습니다", (error as SmbSetupException).message)
         } finally {
             manager.release()
         }
@@ -104,16 +125,18 @@ class SmbPlaybackManagerTest {
     fun `uri without a port matches the 445 server and the password is cleared`() = runBlocking {
         val server = saveServer(port = 445)
         givePassword(server)
-        var seen: SmbConfig? = null
-        val manager = manager { config ->
-            seen = config
+        var seenServer: SmbServer? = null
+        var seenPassword: CharArray? = null
+        val manager = manager { server, password ->
+            seenServer = server
+            seenPassword = password
             FakeSmbDataSource(mapOf("Anime/ep01.mkv" to ByteArray(4)), setOf("Anime"))
         }
         try {
             val result = manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep01.mkv"), { null })
-            assertEquals("nas", seen?.host)
-            assertEquals(445, seen?.port)
-            assertTrue("password array not cleared", seen!!.password.all { it == '\u0000' })
+            assertEquals("nas", seenServer?.host)
+            assertEquals(445, seenServer?.port)
+            assertTrue("password array not cleared", seenPassword!!.all { it == '\u0000' })
             assertTrue(result.streamUri.toString().startsWith("http://127.0.0.1:"))
         } finally {
             manager.release()
@@ -131,7 +154,7 @@ class SmbPlaybackManagerTest {
             "Other/ep01.mkv" to ByteArray(4),
             "Other/ep01.srt" to "다른 폴더".toByteArray(Charsets.UTF_8),
         )
-        val manager = manager { FakeSmbDataSource(files, setOf("Anime", "Other")) }
+        val manager = manager { _, _ -> FakeSmbDataSource(files, setOf("Anime", "Other")) }
         try {
             val anime = manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep01.mkv"), { null })
             assertEquals(listOf("ep01.ko.srt", "ep01.en.srt"), anime.subtitles.map { it.file.name })
@@ -156,7 +179,7 @@ class SmbPlaybackManagerTest {
             "Anime/ep01.mkv" to ByteArray(4),
             "Anime/ep01.smi" to sami.toByteArray(Charset.forName("MS949")),
         )
-        val manager = manager { FakeSmbDataSource(files, setOf("Anime")) }
+        val manager = manager { _, _ -> FakeSmbDataSource(files, setOf("Anime")) }
         try {
             // Forced as UTF-8 the CP949 text comes out garbled; detection then restores it.
             val forced = manager.prepareSmbStream(
@@ -182,7 +205,7 @@ class SmbPlaybackManagerTest {
             "Anime/fonts/Sub.ttf" to "font-two".toByteArray(),
             "Other/plain.mkv" to ByteArray(4),
         )
-        val manager = manager { FakeSmbDataSource(files, setOf("Anime", "Anime/fonts", "Other")) }
+        val manager = manager { _, _ -> FakeSmbDataSource(files, setOf("Anime", "Anime/fonts", "Other")) }
         try {
             manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep01.mkv"), { null })
             assertEquals(setOf("Main.otf", "Sub.ttf"), fontsDirectory.listFiles().orEmpty().map { it.name }.toSet())
@@ -206,7 +229,7 @@ class SmbPlaybackManagerTest {
             "Anime/ep1.mkv" to ByteArray(4),
             "Anime/notes.txt" to "text".toByteArray(),
         )
-        val manager = manager { FakeSmbDataSource(files, setOf("Anime")) }
+        val manager = manager { _, _ -> FakeSmbDataSource(files, setOf("Anime")) }
         try {
             manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep10.mkv"), { null })
             val episodes = manager.listVideos(Uri.parse("smb://nas/Storage/Anime/ep10.mkv"))
@@ -226,7 +249,7 @@ class SmbPlaybackManagerTest {
             "Anime/ep01.mkv" to ByteArray(4),
             "Anime/ep02.mkv" to ByteArray(4),
         )
-        val manager = manager {
+        val manager = manager { _, _ ->
             created.incrementAndGet()
             FakeSmbDataSource(files, setOf("Anime"))
         }
@@ -248,7 +271,7 @@ class SmbPlaybackManagerTest {
             "Anime/ep01.mkv" to ByteArray(4),
             "Anime/ep02.mkv" to ByteArray(4),
         )
-        val manager = manager {
+        val manager = manager { _, _ ->
             created.incrementAndGet()
             FakeSmbDataSource(files, setOf("Anime"))
         }
@@ -268,7 +291,7 @@ class SmbPlaybackManagerTest {
         givePassword(server)
         val created = AtomicInteger()
         val files = mapOf("Anime/ep01.mkv" to ByteArray(4))
-        val manager = manager {
+        val manager = manager { _, _ ->
             val fake = FakeSmbDataSource(files, setOf("Anime"))
             if (created.incrementAndGet() == 1) {
                 var authCalls = 0
@@ -296,7 +319,7 @@ class SmbPlaybackManagerTest {
         val secondAuth = CountDownLatch(1)
         val created = AtomicInteger()
         val files = mapOf("Anime/ep01.mkv" to ByteArray(4))
-        val manager = manager {
+        val manager = manager { _, _ ->
             val index = created.incrementAndGet()
             FakeSmbDataSource(files, setOf("Anime")).also { fake ->
                 fake.beforeGetFileSize = {
@@ -328,6 +351,115 @@ class SmbPlaybackManagerTest {
         } finally {
             unblock.countDown()
             manager.release()
+        }
+    }
+
+    @Test
+    fun `smb stream urls keep the original token authority share format`() = runBlocking {
+        val defaultPort = SmbServer(
+            id = "s1", name = "NAS", host = "nas", port = 445, share = "Storage", username = "user",
+        )
+        val customPort = SmbServer(
+            id = "s2", name = "NAS2", host = "nas", port = 1445, share = "Storage", username = "user",
+        )
+        servers.save(defaultPort)
+        servers.save(customPort)
+        givePassword(defaultPort)
+        givePassword(customPort)
+        val manager = manager { _, _ -> FakeSmbDataSource(mapOf("Anime/ep01.mkv" to ByteArray(4))) }
+        try {
+            val plain = manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep01.mkv"), { null })
+            assertEquals(
+                "http://127.0.0.1:${plain.streamUri.port}/${servers.streamToken()}/nas/Storage/Anime/ep01.mkv",
+                plain.streamUri.toString(),
+            )
+
+            val custom = manager.prepareSmbStream(Uri.parse("smb://nas:1445/Storage/Anime/ep01.mkv"), { null })
+            assertEquals(
+                "http://127.0.0.1:${custom.streamUri.port}/${servers.streamToken()}/nas%3A1445/Storage/Anime/ep01.mkv",
+                custom.streamUri.toString(),
+            )
+        } finally {
+            manager.release()
+        }
+    }
+
+    @Test
+    fun `a webdav uri connects with the start path as the client root`() = runBlocking {
+        val server = saveWebDavServer(share = "video/anime")
+        givePassword(server)
+        var seen: SmbServer? = null
+        val files = mapOf(
+            "ep01.mkv" to ByteArray(4),
+            "ep01.ko.srt" to "한국어".toByteArray(Charsets.UTF_8),
+        )
+        val manager = manager { opened, _ ->
+            seen = opened
+            FakeSmbDataSource(files)
+        }
+        try {
+            val result = manager.prepareSmbStream(Uri.parse("davs://nas:5006/video/anime/ep01.mkv"), { null })
+            assertEquals(server, seen)
+            assertEquals(listOf("ep01.ko.srt"), result.subtitles.map { it.file.name })
+            assertEquals("davs://nas:5006/video/anime/ep01.ko.srt", result.subtitles.single().readUri?.toString())
+            assertEquals(
+                "http://127.0.0.1:${result.streamUri.port}/${servers.streamToken()}/davs/nas%3A5006/video/anime/ep01.mkv",
+                result.streamUri.toString(),
+            )
+
+            val episodes = manager.listVideos(Uri.parse("davs://nas:5006/video/anime/ep01.mkv"))
+            assertEquals(listOf("ep01.mkv"), episodes.map { it.name })
+            assertEquals("davs://nas:5006/video/anime/ep01.mkv", episodes.single().uri.toString())
+        } finally {
+            manager.release()
+        }
+    }
+
+    @Test
+    fun `a webdav start path differing only by case is a different session`() = runBlocking {
+        val lower = saveWebDavServer(id = "w-lower", share = "video/anime")
+        val upper = saveWebDavServer(id = "w-upper", share = "Video/anime")
+        givePassword(lower)
+        givePassword(upper)
+        val created = AtomicInteger()
+        val manager = manager { _, _ ->
+            created.incrementAndGet()
+            FakeSmbDataSource(mapOf("ep01.mkv" to ByteArray(4)))
+        }
+        try {
+            manager.prepareSmbStream(Uri.parse("davs://nas:5006/video/anime/ep01.mkv"), { null })
+            manager.prepareSmbStream(Uri.parse("davs://nas:5006/Video/anime/ep01.mkv"), { null })
+            assertEquals(2, created.get())
+        } finally {
+            manager.release()
+        }
+    }
+
+    @Test
+    fun `webdav certificate and authentication failures become setup messages`() = runBlocking {
+        val server = saveWebDavServer()
+        givePassword(server)
+        val cases = listOf(
+            UntrustedCertificateException("AB12", "CN=nas", 0L, pinMismatch = false) to
+                "서버 인증서를 확인해야 합니다. 네트워크 폴더를 편집해 확인하세요",
+            UntrustedCertificateException("AB12", "CN=nas", 0L, pinMismatch = true) to
+                "서버 인증서가 바뀌었습니다. 네트워크 폴더를 편집해 다시 확인하세요",
+            WebDavAuthException() to "네트워크 폴더 로그인에 실패했습니다",
+        )
+        for ((failure, message) in cases) {
+            val manager = manager { _, _ ->
+                FakeSmbDataSource(emptyMap()).also { fake ->
+                    fake.beforeGetFileSize = { throw java.io.IOException("tls", failure) }
+                }
+            }
+            try {
+                val error = runCatching {
+                    manager.prepareSmbStream(Uri.parse("davs://nas:5006/video/anime/ep01.mkv"), { null })
+                }.exceptionOrNull()
+                assertEquals(message, (error as SmbSetupException).message)
+            } finally {
+                manager.release()
+            }
         }
     }
 

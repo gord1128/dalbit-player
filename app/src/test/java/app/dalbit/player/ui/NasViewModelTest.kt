@@ -11,14 +11,17 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import app.dalbit.player.data.CredentialRepository
+import app.dalbit.player.data.FolderProtocol
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.data.SmbServerStore
-import app.dalbit.player.net.SmbConfig
 import app.dalbit.player.net.SmbDataSource
 import app.dalbit.player.net.SmbEntry
 import app.dalbit.player.net.SmbReader
+import app.dalbit.player.net.UntrustedCertificateException
+import app.dalbit.player.net.WebDavAuthException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -30,7 +33,7 @@ class NasViewModelTest {
     fun `editing without a password keeps the stored one`() {
         val store = SmbServerStore(RuntimeEnvironment.getApplication())
         val credentials = FakeCredentials()
-        viewModel = NasViewModel(store, credentials) { error("no connection expected") }
+        viewModel = NasViewModel(store, credentials) { _, _ -> error("no connection expected") }
         val server = SmbServer(id = "nas", name = "NAS", host = "nas", share = "Storage", username = "user")
 
         viewModel.saveServer(server, "secret".toCharArray())
@@ -43,7 +46,7 @@ class NasViewModelTest {
     fun `removing a server forgets its password`() {
         val store = SmbServerStore(RuntimeEnvironment.getApplication())
         val credentials = FakeCredentials()
-        viewModel = NasViewModel(store, credentials) { error("no connection expected") }
+        viewModel = NasViewModel(store, credentials) { _, _ -> error("no connection expected") }
         val server = SmbServer(id = "nas", name = "NAS", host = "nas", share = "Storage", username = "user")
 
         viewModel.saveServer(server, "secret".toCharArray())
@@ -58,9 +61,9 @@ class NasViewModelTest {
         val store = SmbServerStore(RuntimeEnvironment.getApplication())
         val credentials = FakeCredentials()
         var connections = 0
-        viewModel = NasViewModel(store, credentials) {
+        viewModel = NasViewModel(store, credentials) { _, password ->
             connections++
-            FakeDataSource(emptyMap(), it)
+            FakeDataSource(emptyMap(), password)
         }
         viewModel.saveServer(
             SmbServer(id = "nas", name = "NAS", host = "nas", share = "Storage", username = "user"),
@@ -87,8 +90,8 @@ class NasViewModelTest {
         val credentials = FakeCredentials()
         credentials.savePassword("smb:nas", "secret".toCharArray())
         var connected: FakeDataSource? = null
-        viewModel = NasViewModel(store, credentials) { config ->
-            FakeDataSource(mapOf("" to entries), config).also { connected = it }
+        viewModel = NasViewModel(store, credentials) { _, password ->
+            FakeDataSource(mapOf("" to entries), password).also { connected = it }
         }
         viewModel.saveServer(
             SmbServer(id = "nas", name = "NAS", host = "nas", share = "Storage", username = "user"),
@@ -113,12 +116,11 @@ class NasViewModelTest {
                 "Season 1" to listOf(SmbEntry(name = "ep1.mkv", isDirectory = false, size = 10)),
                 "" to listOf(SmbEntry(name = "Season 1", isDirectory = true, size = 0)),
             ),
-            config = null,
         )
         val store = SmbServerStore(RuntimeEnvironment.getApplication())
         val credentials = FakeCredentials()
         credentials.savePassword("smb:nas", "secret".toCharArray())
-        viewModel = NasViewModel(store, credentials) { dataSource }
+        viewModel = NasViewModel(store, credentials) { _, _ -> dataSource }
         viewModel.saveServer(
             SmbServer(
                 id = "nas",
@@ -143,12 +145,11 @@ class NasViewModelTest {
     fun `a missing last folder falls back to the share root`() {
         val dataSource = FakeDataSource(
             mapOf("" to listOf(SmbEntry(name = "movie.mkv", isDirectory = false, size = 10))),
-            config = null,
         )
         val store = SmbServerStore(RuntimeEnvironment.getApplication())
         val credentials = FakeCredentials()
         credentials.savePassword("smb:nas", "secret".toCharArray())
-        viewModel = NasViewModel(store, credentials) { dataSource }
+        viewModel = NasViewModel(store, credentials) { _, _ -> dataSource }
         viewModel.saveServer(
             SmbServer(
                 id = "nas",
@@ -173,12 +174,11 @@ class NasViewModelTest {
     fun `closing the browser closes its connection`() {
         val dataSource = FakeDataSource(
             mapOf("" to listOf(SmbEntry(name = "movie.mkv", isDirectory = false, size = 10))),
-            config = null,
         )
         val store = SmbServerStore(RuntimeEnvironment.getApplication())
         val credentials = FakeCredentials()
         credentials.savePassword("smb:nas", "secret".toCharArray())
-        viewModel = NasViewModel(store, credentials) { dataSource }
+        viewModel = NasViewModel(store, credentials) { _, _ -> dataSource }
         viewModel.saveServer(
             SmbServer(id = "nas", name = "NAS", host = "nas", share = "Storage", username = "user"),
             null,
@@ -202,12 +202,11 @@ class NasViewModelTest {
                     SmbEntry(name = "Episode 1.mkv", isDirectory = false, size = 10),
                 ),
             ),
-            config = null,
         )
         val store = SmbServerStore(RuntimeEnvironment.getApplication())
         val credentials = FakeCredentials()
         credentials.savePassword("smb:nas", "secret".toCharArray())
-        viewModel = NasViewModel(store, credentials) { dataSource }
+        viewModel = NasViewModel(store, credentials) { _, _ -> dataSource }
         viewModel.saveServer(
             SmbServer(
                 id = "nas",
@@ -236,10 +235,10 @@ class NasViewModelTest {
         val entered = CountDownLatch(1)
         val gate = CountDownLatch(1)
         val created = AtomicReference<FakeDataSource>()
-        viewModel = NasViewModel(store, credentials) { config ->
+        viewModel = NasViewModel(store, credentials) { _, password ->
             entered.countDown()
             gate.await()
-            FakeDataSource(emptyMap(), config).also { created.set(it) }
+            FakeDataSource(emptyMap(), password).also { created.set(it) }
         }
         viewModel.saveServer(
             SmbServer(id = "nas", name = "NAS", host = "nas", share = "Storage", username = "user"),
@@ -269,12 +268,11 @@ class NasViewModelTest {
                 "" to listOf(SmbEntry(name = "Season 1", isDirectory = true, size = 0)),
                 "Season 1" to listOf(SmbEntry(name = "ep1.mkv", isDirectory = false, size = 10)),
             ),
-            config = null,
         )
         val store = SmbServerStore(RuntimeEnvironment.getApplication())
         val credentials = FakeCredentials()
         credentials.savePassword("smb:nas", "secret".toCharArray())
-        viewModel = NasViewModel(store, credentials) { dataSource }
+        viewModel = NasViewModel(store, credentials) { _, _ -> dataSource }
         val server = SmbServer(id = "nas", name = "NAS", host = "nas", share = "Storage", username = "user")
         viewModel.saveServer(server, null)
 
@@ -289,6 +287,164 @@ class NasViewModelTest {
 
         assertEquals("Season 1", store.find("nas")?.lastPath)
         assertEquals("거실 NAS", viewModel.servers.value.single().name)
+    }
+
+    @Test
+    fun `a webdav folder is tried before it is saved`() {
+        val store = SmbServerStore(RuntimeEnvironment.getApplication())
+        val credentials = FakeCredentials()
+        viewModel = NasViewModel(store, credentials) { _, password ->
+            FakeDataSource(mapOf("" to emptyList()), password)
+        }
+        val server = SmbServer(
+            id = "dav", name = "WebDAV", host = "nas", port = 5006, share = "", username = "user",
+            protocol = FolderProtocol.WEBDAV,
+        )
+
+        viewModel.saveServer(server, "secret".toCharArray())
+
+        await("save") { viewModel.saveVersion.value == 1L }
+        assertEquals(FolderProtocol.WEBDAV, store.find("dav")?.protocol)
+        assertEquals("secret", credentials.getPassword("smb:dav")?.concatToString())
+    }
+
+    @Test
+    fun `an untrusted webdav certificate is not saved before it is trusted`() {
+        val store = SmbServerStore(RuntimeEnvironment.getApplication())
+        val credentials = FakeCredentials()
+        var testedCert = ""
+        var testedPassword = ""
+        viewModel = NasViewModel(store, credentials) { server, password ->
+            testedCert = server.certSha256
+            testedPassword = String(password)
+            if (server.certSha256.isEmpty()) {
+                FailingDataSource(
+                    UntrustedCertificateException(
+                        sha256 = "AABB",
+                        subject = "CN=nas",
+                        notAfter = 1_800_000_000_000,
+                        pinMismatch = false,
+                    ),
+                    password,
+                )
+            } else {
+                FakeDataSource(mapOf("" to emptyList()), password)
+            }
+        }
+        val server = SmbServer(
+            id = "dav", name = "WebDAV", host = "nas", port = 5006, share = "", username = "user",
+            protocol = FolderProtocol.WEBDAV,
+        )
+
+        viewModel.saveServer(server, "secret".toCharArray())
+
+        val prompt = awaitTrust()
+        assertNull(store.find("dav"))
+        assertEquals("AABB", prompt.sha256)
+        assertEquals("CN=nas", prompt.subject)
+        assertEquals(1_800_000_000_000, prompt.notAfter)
+        assertTrue(!prompt.pinMismatch)
+        assertEquals("", testedCert)
+
+        viewModel.trustCertificate()
+
+        await("save") { store.find("dav") != null }
+        assertEquals("AABB", store.find("dav")?.certSha256)
+        assertEquals("AABB", testedCert)
+        // The retry after trusting must still see the password, not an array wiped before the async test ran.
+        assertEquals("secret", testedPassword)
+        assertNull(viewModel.trustPrompt.value)
+    }
+
+    @Test
+    fun `a webdav login failure is reported and not saved`() {
+        val store = SmbServerStore(RuntimeEnvironment.getApplication())
+        val credentials = FakeCredentials()
+        viewModel = NasViewModel(store, credentials) { _, password ->
+            FailingDataSource(WebDavAuthException(), password)
+        }
+        val server = SmbServer(
+            id = "dav", name = "WebDAV", host = "nas", port = 5006, share = "", username = "user",
+            protocol = FolderProtocol.WEBDAV,
+        )
+
+        viewModel.saveServer(server, "secret".toCharArray())
+
+        await("error") { viewModel.saveError.value != null }
+        assertEquals("로그인에 실패했습니다", viewModel.saveError.value)
+        assertNull(store.find("dav"))
+        assertTrue(!viewModel.saving.value)
+    }
+
+    @Test
+    fun `a webdav save normalizes the address before testing it`() {
+        val store = SmbServerStore(RuntimeEnvironment.getApplication())
+        val credentials = FakeCredentials()
+        val seen = AtomicReference<SmbServer>()
+        viewModel = NasViewModel(store, credentials) { server, password ->
+            seen.set(server)
+            FakeDataSource(mapOf("" to emptyList()), password)
+        }
+        val server = SmbServer(
+            id = "dav", name = "", host = " nas ", port = 5006, share = "/video/", username = "user",
+            protocol = FolderProtocol.WEBDAV,
+        )
+
+        viewModel.saveServer(server, "secret".toCharArray())
+
+        await("save") { viewModel.saveVersion.value == 1L }
+        assertEquals("nas", seen.get()?.host)
+        assertEquals("video", seen.get()?.share)
+        assertEquals("nas", seen.get()?.name)
+        assertEquals("nas", store.find("dav")?.host)
+        assertEquals("video", store.find("dav")?.share)
+    }
+
+    @Test
+    fun `a second save is ignored while the first one is being tested`() {
+        val store = SmbServerStore(RuntimeEnvironment.getApplication())
+        val credentials = FakeCredentials()
+        val entered = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val opens = AtomicInteger()
+        viewModel = NasViewModel(store, credentials) { _, password ->
+            opens.incrementAndGet()
+            entered.countDown()
+            gate.await()
+            FakeDataSource(mapOf("" to emptyList()), password)
+        }
+        val first = SmbServer(
+            id = "dav-a", name = "A", host = "nas", port = 5006, share = "", username = "user",
+            protocol = FolderProtocol.WEBDAV,
+        )
+        val second = SmbServer(
+            id = "dav-b", name = "B", host = "nas", port = 5006, share = "", username = "user",
+            protocol = FolderProtocol.WEBDAV,
+        )
+
+        viewModel.saveServer(first, "one".toCharArray())
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        viewModel.saveServer(second, "two".toCharArray())
+        gate.countDown()
+
+        await("save") { viewModel.saveVersion.value == 1L }
+        assertEquals(1, opens.get())
+        assertNull(store.find("dav-b"))
+    }
+
+    private fun awaitTrust(): TrustPrompt {
+        await("trust prompt") { viewModel.trustPrompt.value != null }
+        return viewModel.trustPrompt.value ?: throw AssertionError("no trust prompt")
+    }
+
+    private fun await(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) return
+            Thread.sleep(5)
+        }
+        throw AssertionError("$what never reached the expected state")
     }
 
     /** The browser fills in on IO; the Robolectric main looper has to keep running meanwhile. */
@@ -326,12 +482,31 @@ private class FakeCredentials : CredentialRepository {
     }
 }
 
+private class FailingDataSource(
+    private val failure: Exception,
+    password: CharArray? = null,
+) : SmbDataSource {
+    val password: String? = password?.concatToString()
+
+    override fun getFileSize(path: String): Long = throw failure
+
+    override fun readRange(path: String, start: Long, length: Long): ByteArray = throw failure
+
+    override fun readFile(path: String, limit: Long): ByteArray = throw failure
+
+    override fun list(directory: String): List<SmbEntry> = throw failure
+
+    override fun openReader(path: String): SmbReader = throw failure
+
+    override fun close() = Unit
+}
+
 private class FakeDataSource(
     private val listings: Map<String, List<SmbEntry>>,
-    config: SmbConfig?,
+    password: CharArray? = null,
 ) : SmbDataSource {
     /** The password the browser handed to the client, kept as the client would. */
-    val password: String? = config?.password?.concatToString()
+    val password: String? = password?.concatToString()
 
     @Volatile
     var closed = false

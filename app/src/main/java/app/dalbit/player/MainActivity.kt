@@ -35,7 +35,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.dalbit.player.data.CacheHygieneManager
 import app.dalbit.player.data.EncryptedCredentialRepository
 import app.dalbit.player.data.SmbServerStore
-import app.dalbit.player.net.SmbClient
+import app.dalbit.player.net.DefaultRemoteClients
+import app.dalbit.player.net.NETWORK_SCHEMES
 import app.dalbit.player.net.SmbPlaybackManager
 import app.dalbit.player.playback.ShaderManager
 import app.dalbit.player.playback.LibMpvPlaybackController
@@ -157,7 +158,7 @@ class MainActivity : ComponentActivity() {
         val credentials = EncryptedCredentialRepository(appContext)
         val sidecarCache = SidecarCache(File(cacheDir, "subtitles"), NativeMpv.fontsDirectory(appContext))
         val sidecars = LocalSidecars(appContext, sidecarCache)
-        val smb = SmbPlaybackManager(servers, credentials, sidecarCache)
+        val smb = SmbPlaybackManager(servers, credentials, sidecarCache, clientFactory = DefaultRemoteClients)
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -175,16 +176,16 @@ class MainActivity : ComponentActivity() {
                             prepareSidecars = sidecars::prepare,
                             importSubtitle = sidecars::import,
                             reencodeSubtitle = { file, charset ->
-                                if (file.readUri?.scheme == "smb") smb.reencode(file, charset) else sidecars.reencode(file, charset)
+                                if (file.readUri?.scheme in NETWORK_SCHEMES) smb.reencode(file, charset) else sidecars.reencode(file, charset)
                             },
                             listEpisodes = { uri, name ->
-                                if (uri.scheme == "smb") smb.listVideos(uri) else sidecars.listVideos(uri, name)
+                                if (uri.scheme in NETWORK_SCHEMES) smb.listVideos(uri) else sidecars.listVideos(uri, name)
                             },
                             library = PlaybackLibrary(appContext),
                             mediaKey = { uri -> app.dalbit.player.data.MediaKeys.of(appContext, uri) },
                         )
                     }
-                    modelClass.isAssignableFrom(NasViewModel::class.java) -> NasViewModel(servers, credentials) { SmbClient(it) }
+                    modelClass.isAssignableFrom(NasViewModel::class.java) -> NasViewModel(servers, credentials, DefaultRemoteClients)
                     else -> throw IllegalArgumentException("Unknown ViewModel class: $modelClass")
                 }) as T
             }
@@ -450,8 +451,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun displayNameFor(uri: Uri): String {
-        // Uri path segments are already decoded, so the SMB file name needs no further decoding.
-        if (uri.scheme == "smb" || uri.scheme == "http" || uri.scheme == "https") {
+        // Uri path segments are already decoded, so the network folder file name needs no further decoding.
+        if (uri.scheme in NETWORK_SCHEMES || uri.scheme == "http" || uri.scheme == "https") {
             return uri.lastPathSegment ?: uri.toString()
         }
         return runCatching {

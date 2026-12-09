@@ -121,6 +121,113 @@ class SmbServersTest {
     }
 
     @Test
+    fun `servers saved without protocol fields load as SMB`() {
+        context.getSharedPreferences("smb-servers", Context.MODE_PRIVATE).edit()
+            .putString(
+                "servers",
+                """[{"id":"a","name":"NAS","host":"nas.local","port":445,"share":"Storage","username":"user"}]""",
+            )
+            .commit()
+
+        val server = store.find("a")!!
+        assertEquals(FolderProtocol.SMB, server.protocol)
+        assertTrue(server.secure)
+        assertEquals("", server.certSha256)
+        assertNotNull(store.find("nas.local", 445, "Storage"))
+    }
+
+    @Test
+    fun `webdav settings round-trip through the store`() {
+        val server = SmbServer(
+            id = "w",
+            name = "WebDAV",
+            host = "nas.local",
+            port = 5006,
+            share = "video/anime",
+            username = "user",
+            protocol = FolderProtocol.WEBDAV,
+            secure = false,
+            certSha256 = "AB12CD",
+        )
+        store.save(server)
+
+        assertEquals(server, store.find("w"))
+        assertNull(store.find("nas.local", 5006, "video/anime"))
+    }
+
+    @Test
+    fun `findWebDav matches the longest leading start path`() {
+        fun webdav(
+            id: String,
+            share: String,
+            port: Int = 5006,
+            secure: Boolean = true,
+        ) = SmbServer(
+            id = id,
+            name = id,
+            host = "nas.local",
+            port = port,
+            share = share,
+            username = "user",
+            protocol = FolderProtocol.WEBDAV,
+            secure = secure,
+        )
+
+        store.save(webdav("root", ""))
+        store.save(webdav("video", "video"))
+        store.save(webdav("anime", "video/anime"))
+        store.save(webdav("plain", "video/anime", port = 5005, secure = false))
+        store.save(webdav("korean", "영상/애니"))
+
+        assertEquals("korean", store.findWebDav("nas.local", 5006, true, "영상/애니/1화 (1).mkv")?.id)
+        assertEquals("anime", store.findWebDav("NAS.LOCAL", 5006, true, "video/anime/영화/1화.mkv")?.id)
+        assertEquals("video", store.findWebDav("nas.local", 5006, true, "video/other.mkv")?.id)
+        assertEquals("root", store.findWebDav("nas.local", 5006, true, "기타/ep01.mkv")?.id)
+        assertEquals("plain", store.findWebDav("nas.local", 5005, false, "video/anime/ep01.mkv")?.id)
+
+        store.save(webdav("slashes", "드라마//시즌1"))
+        assertEquals("slashes", store.findWebDav("nas.local", 5006, true, "드라마/시즌1/1화.mkv")?.id)
+        assertEquals("root", store.findWebDav("nas.local", 5006, true, "드라마/시즌2/1화.mkv")?.id)
+        assertNull(store.findWebDav("nas.local", 5006, false, "video/anime/ep01.mkv"))
+        assertNull(store.findWebDav("nas.local", 5005, true, "video/anime/ep01.mkv"))
+    }
+
+    @Test
+    fun `webdav uriFor always keeps the port and encodes the start path`() {
+        val server = SmbServer(
+            id = "w",
+            name = "WebDAV",
+            host = "nas.local",
+            port = 5006,
+            share = "video/anime",
+            username = "user",
+            protocol = FolderProtocol.WEBDAV,
+        )
+
+        val secure = server.uriFor("영화/1화 (1).mkv")
+        assertEquals("davs", secure.scheme)
+        assertEquals("nas.local", secure.host)
+        assertEquals(5006, secure.port)
+        assertEquals(listOf("video", "anime", "영화", "1화 (1).mkv"), secure.pathSegments)
+        assertTrue(secure.toString().startsWith("davs://nas.local:5006/video/anime/"))
+        assertFalse(secure.toString().contains(" "))
+
+        val plain = server.copy(secure = false, port = 5005).uriFor("ep01.mkv")
+        assertEquals("dav", plain.scheme)
+        assertEquals(5005, plain.port)
+        assertEquals(listOf("video", "anime", "ep01.mkv"), plain.pathSegments)
+
+        assertEquals(listOf("ep01.mkv"), server.copy(share = "").uriFor("ep01.mkv").pathSegments)
+    }
+
+    @Test
+    fun `default ports follow the protocol and the secure flag`() {
+        assertEquals(445, server("a", "NAS").defaultPort())
+        assertEquals(5006, server("w", "WebDAV").copy(protocol = FolderProtocol.WEBDAV).defaultPort())
+        assertEquals(5005, server("w", "WebDAV").copy(protocol = FolderProtocol.WEBDAV, secure = false).defaultPort())
+    }
+
+    @Test
     fun `save rejects out of range ports`() {
         assertThrows(IllegalArgumentException::class.java) {
             store.save(server("a", "NAS", port = 0))

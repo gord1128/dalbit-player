@@ -3,8 +3,11 @@ package app.dalbit.player.net
 import android.net.Uri
 import android.util.Log
 import app.dalbit.player.data.CredentialRepository
+import app.dalbit.player.data.FolderProtocol
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.data.SmbServerStore
+import app.dalbit.player.data.defaultPort
+import app.dalbit.player.data.shareSegments
 import app.dalbit.player.data.uriFor
 import app.dalbit.player.playback.Episode
 import app.dalbit.player.playback.VideoFiles
@@ -34,19 +37,20 @@ data class SmbStreamResult(
     val subtitles: List<SidecarFile>,
 )
 
-/** A missing NAS configuration or password; the message is shown as the failure screen text. */
+/** A missing network-folder configuration or password; the message is shown as the failure screen text. */
 class SmbSetupException(message: String) : Exception(message)
 
 /**
- * Turns an smb:// URI into a local stream URL: finds the server settings and password, publishes a
- * stream proxy, matches sidecar subtitles into the shared cache and stages fonts for mpv.
+ * Turns a network-folder URI (smb://, dav://, davs://) into a local stream URL: finds the server
+ * settings and password, publishes a stream proxy, matches sidecar subtitles into the shared cache
+ * and stages fonts for mpv.
  */
 class SmbPlaybackManager(
     private val servers: SmbServerStore,
     private val credentials: CredentialRepository,
     private val cache: SidecarCache,
     private val serverPort: Int = 8920,
-    private val clientFactory: (SmbConfig) -> SmbDataSource = { SmbClient(it) },
+    private val clientFactory: RemoteClientFactory = DefaultRemoteClients,
 ) : Closeable {
 
     private class ActiveSession(
@@ -60,10 +64,17 @@ class SmbPlaybackManager(
         fun matches(server: SmbServer, digest: String): Boolean =
             this.server.host.unbracket().equals(server.host.unbracket(), ignoreCase = true) &&
                 this.server.port == server.port &&
-                this.server.share.equals(server.share, ignoreCase = true) &&
+                this.server.shareMatches(server.share) &&
                 this.server.username == server.username &&
                 this.server.domain == server.domain &&
+                this.server.protocol == server.protocol &&
+                this.server.secure == server.secure &&
+                this.server.certSha256 == server.certSha256 &&
                 credentialDigest == digest
+
+        /** SMB shares are case-insensitive; a WebDAV start path is a path the server may distinguish. */
+        private fun SmbServer.shareMatches(share: String): Boolean =
+            if (protocol == FolderProtocol.WEBDAV) this.share == share else this.share.equals(share, ignoreCase = true)
     }
 
     private val preparationMutex = Mutex()
@@ -73,40 +84,36 @@ class SmbPlaybackManager(
     private val requests = java.util.concurrent.atomic.AtomicLong()
 
     /** Connects, publishes the stream and returns its local URL plus the normalized sidecars. */
-    suspend fun prepareSmbStream(smbUri: Uri, charsetFor: (String) -> Charset?): SmbStreamResult {
+    suspend fun prepareSmbStream(networkUri: Uri, charsetFor: (String) -> Charset?): SmbStreamResult {
         requests.incrementAndGet()
         return withContext(Dispatchers.IO) {
             preparationMutex.withLock {
-                val server = resolveServer(smbUri)
-                val relativePath = smbUri.pathSegments.drop(1).joinToString("/")
-                val password = credentials.getPassword("smb:${server.id}")
-                    ?: throw SmbSetupException("NAS 비밀번호가 없습니다")
-                val session = try {
-                    val digest = passwordDigest(password)
-                    val config = SmbConfig(
-                        host = server.host,
-                        port = server.port,
-                        share = server.share,
-                        username = server.username,
-                        domain = server.domain,
-                        password = password,
-                    )
-                    openSession(server, digest, config, relativePath)
-                } finally {
-                    // SmbClient copies the password on construction; this array is ours alone.
-                    password.fill('\u0000')
-                }
+                try {
+                    val server = resolveServer(networkUri)
+                    val relativePath = relativePathFor(server, networkUri)
+                    val password = credentials.getPassword("smb:${server.id}")
+                        ?: throw SmbSetupException("네트워크 폴더 비밀번호가 없습니다")
+                    val session = try {
+                        val digest = passwordDigest(password)
+                        openSession(server, digest, password, relativePath)
+                    } finally {
+                        // SmbClient copies the password on construction; this array is ours alone.
+                        password.fill('\u0000')
+                    }
 
-                // A canceled preparation must not clear or replace the next video's cache entries.
-                coroutineContext.ensureActive()
-                cache.clear("smb")
-                val videoName = smbUri.lastPathSegment ?: relativePath.substringAfterLast('/')
-                val subtitles = collectSubtitles(session, server, videoName, relativePath, charsetFor)
-                coroutineContext.ensureActive()
-                val job = coroutineContext[Job]
-                stageFonts(session, relativePath) { job?.isActive != false }
-                Log.i(TAG, "Streaming ${server.name}: $relativePath")
-                SmbStreamResult(Uri.parse(session.streamServer.getStreamUrl(relativePath)), subtitles)
+                    // A canceled preparation must not clear or replace the next video's cache entries.
+                    coroutineContext.ensureActive()
+                    cache.clear("smb")
+                    val videoName = networkUri.lastPathSegment ?: relativePath.substringAfterLast('/')
+                    val subtitles = collectSubtitles(session, server, videoName, relativePath, charsetFor)
+                    coroutineContext.ensureActive()
+                    val job = coroutineContext[Job]
+                    stageFonts(session, relativePath) { job?.isActive != false }
+                    Log.i(TAG, "Streaming ${server.name}: $relativePath")
+                    SmbStreamResult(Uri.parse(session.streamServer.getStreamUrl(relativePath)), subtitles)
+                } catch (e: Exception) {
+                    throw e.asSetupFailure()
+                }
             }
         }
     }
@@ -117,7 +124,7 @@ class SmbPlaybackManager(
             val readUri = file.readUri ?: return@withLock false
             val session = active ?: return@withLock false
             if (!matches(session.server, readUri)) return@withLock false
-            val relativePath = readUri.pathSegments.drop(1).joinToString("/")
+            val relativePath = relativePathFor(session.server, readUri)
             runCatching {
                 val bytes = session.client.readFile(relativePath, SidecarCache.MAX_SUBTITLE_BYTES)
                 cache.rewrite(file, bytes, charset)
@@ -130,7 +137,7 @@ class SmbPlaybackManager(
         preparationMutex.withLock {
             val session = active ?: return@withLock emptyList()
             if (!matches(session.server, smbUri)) return@withLock emptyList()
-            val parent = smbUri.pathSegments.drop(1).joinToString("/").substringBeforeLast('/', "")
+            val parent = relativePathFor(session.server, smbUri).substringBeforeLast('/', "")
             runCatching { session.client.list(parent) }.getOrNull().orEmpty()
                 .filter { !it.isDirectory && VideoFiles.isVideo(it.name) }
                 .sortedWith(compareBy(VideoFiles.naturalOrder) { it.name })
@@ -156,27 +163,53 @@ class SmbPlaybackManager(
 
     override fun close() = release()
 
-    private fun resolveServer(smbUri: Uri): SmbServer {
-        val host = smbUri.host?.unbracket() ?: throw SmbSetupException("NAS 설정이 없습니다")
-        val port = smbUri.port.takeIf { it > 0 } ?: 445
-        val share = smbUri.pathSegments.firstOrNull() ?: throw SmbSetupException("NAS 설정이 없습니다")
-        return servers.find(host, port, share) ?: throw SmbSetupException("NAS 설정이 없습니다")
+    private fun resolveServer(uri: Uri): SmbServer {
+        val host = uri.host?.unbracket() ?: throw SmbSetupException("네트워크 폴더 설정이 없습니다")
+        val server = when (uri.scheme) {
+            "smb" -> {
+                val port = uri.port.takeIf { it > 0 } ?: 445
+                val share = uri.pathSegments.firstOrNull()
+                if (share == null) null else servers.find(host, port, share)
+            }
+            "dav", "davs" -> {
+                val secure = uri.scheme == "davs"
+                val port = uri.port.takeIf { it > 0 } ?: if (secure) 5006 else 5005
+                servers.findWebDav(host, port, secure, uri.pathSegments.joinToString("/"))
+            }
+            else -> null
+        }
+        return server ?: throw SmbSetupException("네트워크 폴더 설정이 없습니다")
+    }
+
+    /** The client's path: relative to the share (SMB) or the start path (WebDAV), like the browser's path. */
+    private fun relativePathFor(server: SmbServer, uri: Uri): String = when (server.protocol) {
+        FolderProtocol.SMB -> uri.pathSegments.drop(1).joinToString("/")
+        FolderProtocol.WEBDAV -> uri.pathSegments.drop(server.shareSegments().size).joinToString("/")
     }
 
     private fun matches(server: SmbServer, uri: Uri): Boolean {
-        if (uri.scheme != "smb") return false
-        val port = uri.port.takeIf { it > 0 } ?: 445
-        val share = uri.pathSegments.firstOrNull() ?: return false
-        return uri.host?.unbracket()?.equals(server.host.unbracket(), ignoreCase = true) == true &&
-            port == server.port &&
-            share.equals(server.share, ignoreCase = true)
+        if (uri.host?.unbracket()?.equals(server.host.unbracket(), ignoreCase = true) != true) return false
+        return when (server.protocol) {
+            FolderProtocol.SMB -> {
+                val port = uri.port.takeIf { it > 0 } ?: 445
+                val share = uri.pathSegments.firstOrNull() ?: return false
+                uri.scheme == "smb" && port == server.port && share.equals(server.share, ignoreCase = true)
+            }
+            FolderProtocol.WEBDAV -> {
+                val port = uri.port.takeIf { it > 0 } ?: server.defaultPort()
+                val share = server.shareSegments()
+                uri.scheme == (if (server.secure) "davs" else "dav") &&
+                    port == server.port &&
+                    uri.pathSegments.take(share.size) == share
+            }
+        }
     }
 
     /**
      * Reuses the connection only for unchanged settings and password. A dead reused session is
      * dropped and reconnected once with the current settings.
      */
-    private fun openSession(server: SmbServer, digest: String, config: SmbConfig, relativePath: String): ActiveSession {
+    private fun openSession(server: SmbServer, digest: String, password: CharArray, relativePath: String): ActiveSession {
         active?.let { existing ->
             if (existing.matches(server, digest) && runCatching { existing.client.getFileSize(relativePath) }.isSuccess) {
                 return existing
@@ -185,12 +218,10 @@ class SmbPlaybackManager(
             closeSession(existing)
         }
 
-        val client = clientFactory(config)
+        val client = clientFactory.open(server, password)
         val streamServer = SmbStreamServer(
             dataSource = client,
-            host = server.host,
-            smbPort = server.port,
-            share = server.share,
+            keySegments = streamKeySegments(server),
             token = servers.streamToken(),
             listenPort = serverPort,
         )
@@ -204,6 +235,41 @@ class SmbPlaybackManager(
             throw e
         }
         return ActiveSession(server, digest, client, streamServer).also { active = it }
+    }
+
+    /**
+     * URL segments between the token and the file: [authority, share] for SMB (the original format,
+     * so existing resume keys stay valid), or [scheme, host:port, start path...] for WebDAV.
+     */
+    private fun streamKeySegments(server: SmbServer): List<String> = when (server.protocol) {
+        FolderProtocol.SMB -> listOf(
+            if (server.port == 445) server.host else "${server.host}:${server.port}",
+            server.share,
+        )
+        FolderProtocol.WEBDAV -> buildList {
+            add(if (server.secure) "davs" else "dav")
+            add("${server.host}:${server.port}")
+            addAll(server.shareSegments())
+        }
+    }
+
+    /** WebDAV certificate and authentication failures become a setup message the player can show. */
+    private fun Throwable.asSetupFailure(): Throwable {
+        var cause: Throwable? = this
+        while (cause != null) {
+            when (cause) {
+                is UntrustedCertificateException -> return SmbSetupException(
+                    if (cause.pinMismatch) {
+                        "서버 인증서가 바뀌었습니다. 네트워크 폴더를 편집해 다시 확인하세요"
+                    } else {
+                        "서버 인증서를 확인해야 합니다. 네트워크 폴더를 편집해 확인하세요"
+                    }
+                )
+                is WebDavAuthException -> return SmbSetupException("네트워크 폴더 로그인에 실패했습니다")
+            }
+            cause = cause.cause
+        }
+        return this
     }
 
     private fun closeSession(session: ActiveSession) {

@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.net.Socket
@@ -19,7 +20,6 @@ class SmbStreamServerTest {
 
     private val token = "0123456789abcdef0123456789abcdef"
     private val host = "nas"
-    private val smbPort = 445
     private val share = "Storage"
 
     private val movieBytes = ByteArray(1000) { it.toByte() }
@@ -99,7 +99,7 @@ class SmbStreamServerTest {
     )
 
     private fun newServer(dataSource: SmbDataSource, listenPort: Int = 0): SmbStreamServer {
-        val server = SmbStreamServer(dataSource, host, smbPort, share, token, listenPort)
+        val server = SmbStreamServer(dataSource, listOf(host, share), token, listenPort)
         server.start()
         return server
     }
@@ -338,6 +338,60 @@ class SmbStreamServerTest {
     }
 
     @Test
+    fun smbStreamUrlKeepsTheOriginalTokenAuthorityShareFormat() {
+        val fake = FakeDataSource(mapOf("movie.mkv" to movieBytes))
+        val server = newServer(fake)
+        try {
+            assertEquals(
+                "http://127.0.0.1:${server.port}/$token/$host/$share/Movies/movie.mkv",
+                server.getStreamUrl("Movies/movie.mkv"),
+            )
+            assertEquals(
+                "http://127.0.0.1:${server.port}/$token/$host/$share/My%20Film.mkv",
+                server.getStreamUrl("My Film.mkv"),
+            )
+        } finally {
+            server.stop()
+        }
+
+        val customPort = SmbStreamServer(fake, listOf("nas:1445", share), token, 0)
+        customPort.start()
+        try {
+            assertEquals(
+                "http://127.0.0.1:${customPort.port}/$token/nas%3A1445/Storage/movie.mkv",
+                customPort.getStreamUrl("movie.mkv"),
+            )
+        } finally {
+            customPort.stop()
+        }
+    }
+
+    @Test
+    fun webDavStreamUrlCarriesTheProtocolHostPortAndStartPath() {
+        val fake = FakeDataSource(mapOf("ep01.mkv" to movieBytes))
+        val server = SmbStreamServer(fake, listOf("davs", "nas:5006", "video", "anime"), token, 0)
+        server.start()
+        try {
+            val url = server.getStreamUrl("ep01.mkv")
+            assertEquals(
+                "http://127.0.0.1:${server.port}/$token/davs/nas%3A5006/video/anime/ep01.mkv",
+                url,
+            )
+
+            val response = request(server, "GET", URI(url).rawPath, "bytes=0-9")
+            assertEquals(206, response.status)
+            assertArrayEquals(movieBytes.copyOfRange(0, 10), response.body)
+            assertEquals(listOf("ep01.mkv"), fake.requestedPaths.toList())
+
+            assertEquals(403, request(server, "GET", "/$token/dav/nas%3A5006/video/anime/ep01.mkv").status)
+            assertEquals(403, request(server, "GET", "/$token/davs/nas%3A5005/video/anime/ep01.mkv").status)
+            assertEquals(403, request(server, "GET", "/$token/davs/nas%3A5006/video/anime2/ep01.mkv").status)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun multipleRangesFallBackToFullContent() {
         val fake = FakeDataSource(mapOf("movie.mkv" to movieBytes))
         val server = newServer(fake)
@@ -377,6 +431,28 @@ class SmbStreamServerTest {
             assertEquals(502, request(brokenHeadServer, "HEAD", pathFor("gone.mkv")).status)
         } finally {
             brokenHeadServer.stop()
+        }
+    }
+
+    @Test
+    fun webdavMissingFilesMapTo404() {
+        val missing = FakeDataSource(emptyMap<String, ByteArray>(), openError = FileNotFoundException("gone.mkv"))
+        val server = newServer(missing)
+        try {
+            assertEquals(404, request(server, "GET", pathFor("gone.mkv")).status)
+        } finally {
+            server.stop()
+        }
+
+        val wrapped = FakeDataSource(
+            emptyMap<String, ByteArray>(),
+            sizeError = IOException("request failed", FileNotFoundException("gone.mkv")),
+        )
+        val wrappedServer = newServer(wrapped)
+        try {
+            assertEquals(404, request(wrappedServer, "HEAD", pathFor("gone.mkv")).status)
+        } finally {
+            wrappedServer.stop()
         }
     }
 

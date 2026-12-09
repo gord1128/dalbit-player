@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Cleartext is allowed because users add their own WebDAV servers, including plain http over
+    encrypted tunnels such as Tailscale; the add-folder dialog warns when HTTPS is off. The local
+    stream proxy for mpv also runs on http://127.0.0.1.
+-->
 <network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">127.0.0.1</domain>
-        <domain includeSubdomains="true">localhost</domain>
-    </domain-config>
-    <base-config cleartextTrafficPermitted="false" />
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

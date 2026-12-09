@@ -5,6 +5,7 @@ import com.hierynomus.mssmb2.SMBApiException
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.io.FileNotFoundException
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.InetAddress
@@ -21,14 +22,12 @@ private const val STREAM_BUFFER_SIZE = 256 * 1024
 
 class SmbStreamServer(
     private val dataSource: SmbDataSource,
-    private val host: String,
-    private val smbPort: Int,
-    private val share: String,
+    /** Fixed URL segments between the token and the file; every request must repeat them. */
+    private val keySegments: List<String>,
     private val token: String,
     private val listenPort: Int = 8920
 ) : Closeable {
 
-    private val authority = if (smbPort == 445) host else "$host:$smbPort"
     private val running = AtomicBoolean(false)
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
 
@@ -49,10 +48,9 @@ class SmbStreamServer(
             .append(port)
             .append('/')
             .append(encodeSegment(token))
-            .append('/')
-            .append(encodeSegment(authority))
-            .append('/')
-            .append(encodeSegment(share))
+        for (segment in keySegments) {
+            builder.append('/').append(encodeSegment(segment))
+        }
         for (segment in path.split('/')) {
             if (segment.isEmpty()) continue
             builder.append('/').append(encodeSegment(segment))
@@ -132,7 +130,8 @@ class SmbStreamServer(
                 }
 
                 val segments = parts[1].substringBefore('?').removePrefix("/").split('/')
-                if (segments.size < 4) {
+                // token + every key segment + at least one file segment
+                if (segments.size < keySegments.size + 2) {
                     sendError(output, 403)
                     return
                 }
@@ -142,26 +141,24 @@ class SmbStreamServer(
                     sendError(output, 400)
                     return
                 }
-                val requestAuthority = decodeSegment(segments[1])
-                if (requestAuthority == null) {
-                    sendError(output, 400)
-                    return
-                }
-                val requestShare = decodeSegment(segments[2])
-                if (requestShare == null) {
-                    sendError(output, 400)
-                    return
-                }
-                if (!requestToken.equals(token, ignoreCase = true) ||
-                    !requestAuthority.equals(authority, ignoreCase = true) ||
-                    !requestShare.equals(share, ignoreCase = true)
-                ) {
+                if (!requestToken.equals(token, ignoreCase = true)) {
                     sendError(output, 403)
                     return
                 }
+                for (index in keySegments.indices) {
+                    val segment = decodeSegment(segments[index + 1])
+                    if (segment == null) {
+                        sendError(output, 400)
+                        return
+                    }
+                    if (!segment.equals(keySegments[index], ignoreCase = true)) {
+                        sendError(output, 403)
+                        return
+                    }
+                }
 
-                val pathSegments = ArrayList<String>(segments.size - 3)
-                for (index in 3 until segments.size) {
+                val pathSegments = ArrayList<String>(segments.size - keySegments.size - 1)
+                for (index in keySegments.size + 1 until segments.size) {
                     val segment = decodeSegment(segments[index])
                     if (segment == null) {
                         sendError(output, 400)
@@ -274,6 +271,8 @@ class SmbStreamServer(
                     502
                 }
             }
+            // WebDAV reports a missing file this way.
+            if (cause is FileNotFoundException) return 404
             cause = cause.cause
         }
         return 502

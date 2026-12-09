@@ -7,15 +7,23 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.security.SecureRandom
 
+enum class FolderProtocol { SMB, WEBDAV }
+
 data class SmbServer(
     val id: String,
     val name: String,
     val host: String,
     val port: Int = 445,
+    /** SMB: the share name. WebDAV: the start path without a leading or trailing '/', empty for the root. */
     val share: String,
     val username: String,
     val domain: String = "",
     val lastPath: String = "",
+    val protocol: FolderProtocol = FolderProtocol.SMB,
+    /** WebDAV only: true uses https. */
+    val secure: Boolean = true,
+    /** WebDAV only: the SHA-256 of the certificate the user trusts (upper-case hex, no colons); empty pins none. */
+    val certSha256: String = "",
 )
 
 class SmbServerStore(context: Context) {
@@ -31,9 +39,28 @@ class SmbServerStore(context: Context) {
 
     @Synchronized
     fun find(host: String, port: Int, share: String): SmbServer? = read().firstOrNull {
-        it.host.withoutBrackets().equals(host.withoutBrackets(), ignoreCase = true) &&
+        it.protocol == FolderProtocol.SMB &&
+            it.host.withoutBrackets().equals(host.withoutBrackets(), ignoreCase = true) &&
             it.port == port &&
             it.share.equals(share, ignoreCase = true)
+    }
+
+    /** The WebDAV server whose start path is the longest leading part of [path], or null. */
+    @Synchronized
+    fun findWebDav(host: String, port: Int, secure: Boolean, path: String): SmbServer? {
+        val segments = path.split('/').filter { it.isNotEmpty() }
+        return read()
+            .filter {
+                it.protocol == FolderProtocol.WEBDAV &&
+                    it.secure == secure &&
+                    it.port == port &&
+                    it.host.withoutBrackets().equals(host.withoutBrackets(), ignoreCase = true)
+            }
+            .filter { server ->
+                val prefix = server.shareSegments()
+                prefix.size <= segments.size && prefix.indices.all { segments[it] == prefix[it] }
+            }
+            .maxByOrNull { it.shareSegments().size }
     }
 
     @Synchronized
@@ -105,6 +132,9 @@ class SmbServerStore(context: Context) {
         .put("username", username)
         .put("domain", domain)
         .put("lastPath", lastPath)
+        .put("protocol", protocol.name)
+        .put("secure", secure)
+        .put("cert", certSha256)
 
     private fun JSONObject.toServer(): SmbServer = SmbServer(
         id = getString("id"),
@@ -115,6 +145,11 @@ class SmbServerStore(context: Context) {
         username = optString("username"),
         domain = optString("domain"),
         lastPath = optString("lastPath"),
+        protocol = optString("protocol").let { name ->
+            FolderProtocol.entries.firstOrNull { it.name == name } ?: FolderProtocol.SMB
+        },
+        secure = optBoolean("secure", true),
+        certSha256 = optString("cert"),
     )
 
     private companion object {
@@ -126,19 +161,37 @@ class SmbServerStore(context: Context) {
     }
 }
 
-/** `smb://host[:port]/share/<segments>`; the port is omitted when it is the SMB default. */
+/**
+ * `smb://host[:port]/share/<segments>` (the port is omitted when it is the SMB default), or
+ * `davs://host:port/<share>/<segments>` for WebDAV (`dav://` when [SmbServer.secure] is false).
+ */
 fun SmbServer.uriFor(relativePath: String): Uri {
     // Uri.host reports IPv6 hosts with brackets; never wrap them twice.
     val bareHost = host.withoutBrackets()
     val hostPart = if (bareHost.contains(':')) "[$bareHost]" else bareHost
-    val authority = if (port == 445) hostPart else "$hostPart:$port"
     // authority() would percent-encode the ':' before the port; host names and IPs need no encoding.
-    val builder = Uri.Builder().scheme("smb").encodedAuthority(authority)
-    builder.appendPath(share)
+    val builder = when (protocol) {
+        FolderProtocol.SMB ->
+            Uri.Builder().scheme("smb")
+                .encodedAuthority(if (port == 445) hostPart else "$hostPart:$port")
+        FolderProtocol.WEBDAV ->
+            Uri.Builder().scheme(if (secure) "davs" else "dav")
+                .encodedAuthority("$hostPart:$port")
+    }
+    for (segment in shareSegments()) builder.appendPath(segment)
     for (segment in relativePath.split('/')) {
         if (segment.isNotEmpty()) builder.appendPath(segment)
     }
     return builder.build()
 }
+
+/** SMB 445; WebDAV https 5006 and http 5005 (the Synology defaults). */
+fun SmbServer.defaultPort(): Int = when (protocol) {
+    FolderProtocol.SMB -> 445
+    FolderProtocol.WEBDAV -> if (secure) 5006 else 5005
+}
+
+/** The start path as URI path segments; the root is empty. */
+internal fun SmbServer.shareSegments(): List<String> = share.split('/').filter { it.isNotEmpty() }
 
 private fun String.withoutBrackets(): String = removePrefix("[").removeSuffix("]")
