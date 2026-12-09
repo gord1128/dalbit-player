@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.dalbit.player.R
 import app.dalbit.player.playback.PlaybackTimeline
@@ -78,8 +79,6 @@ fun ControlCapsule(
     hasNext: Boolean = false,
     onPrevious: () -> Unit = {},
     onNext: () -> Unit = {},
-    /** Kept for callers; the fixed "+85 s" chip is gone from the redesign. */
-    onSkipForward: () -> Unit = {},
     onLock: () -> Unit = {},
     /** Chapter boundaries for the scrubber ticks; empty when the engine reports no chapters. */
     chapterStarts: List<Double> = emptyList(),
@@ -190,9 +189,9 @@ fun ControlCapsule(
                 }
             }
 
-            // Row 2: elapsed — track — remaining.
+            // Row 2: elapsed — track — remaining. 48 dp so the scrubber keeps its full touch height.
             Row(
-                modifier = Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 10.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -237,7 +236,7 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .size(56.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -261,7 +260,7 @@ private fun EpisodeButton(
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -280,7 +279,7 @@ private fun SeekStep(icon: Painter, contentDescription: String, onClick: () -> U
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -299,7 +298,7 @@ private fun SubtitlesButton(enabled: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -339,7 +338,7 @@ private fun IconAction(icon: Painter, contentDescription: String, onClick: () ->
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(

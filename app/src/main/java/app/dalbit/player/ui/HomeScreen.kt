@@ -270,11 +270,18 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(capsuleActuallyVisible, oscOuterHeightPx, viewportHeightPx, clearancePx) {
+    // The unlock button sits where the capsule was, so subtitles lift above it the same way.
+    val unlockVisible = locked && unlockHintVisible && !inPip
+    var unlockOuterHeightPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(unlockVisible) {
+        if (!unlockVisible) unlockOuterHeightPx = 0
+    }
+
+    LaunchedEffect(capsuleActuallyVisible, unlockVisible, oscOuterHeightPx, unlockOuterHeightPx, viewportHeightPx, clearancePx) {
         onSubtitlePositionChange(
             ControlCapsule.calculateSubtitlePosition(
-                visible = capsuleActuallyVisible,
-                controlsOuterHeightPx = oscOuterHeightPx,
+                visible = capsuleActuallyVisible || unlockVisible,
+                controlsOuterHeightPx = if (capsuleActuallyVisible) oscOuterHeightPx else unlockOuterHeightPx,
                 viewportHeightPx = viewportHeightPx,
                 clearancePx = clearancePx
             )
@@ -615,7 +622,7 @@ fun HomeScreen(
             )
         }
 
-        if (locked && unlockHintVisible && !inPip) {
+        if (unlockVisible) {
             Text(
                 text = "화면 잠금 중 · 버튼을 눌러 해제",
                 color = DalbitTheme.colors.onGlassSecondary,
@@ -636,6 +643,7 @@ fun HomeScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .onSizeChanged { unlockOuterHeightPx = it.height }
                     .safeDrawingPadding()
                     .padding(bottom = 40.dp),
                 leadingIcon = R.drawable.ic_lock_open,

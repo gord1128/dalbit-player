@@ -9,14 +9,13 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
@@ -137,6 +136,10 @@ fun PlayerGestureOverlay(
     var activeHud by remember { mutableStateOf(HudType.NONE) }
     var seekDeltaText by remember { mutableStateOf("") }
     var hudDismissJob by remember { mutableIntStateOf(0) }
+    // True while a drag drives the HUD; the dismiss countdown starts when the finger lifts.
+    var hudHeld by remember { mutableStateOf(false) }
+    // Brightness or volume shown on the HUD, updated in whole-percent steps.
+    var hudLevel by remember { mutableFloatStateOf(0f) }
 
     // The pointer loops below outlive recompositions; they must call the latest callbacks
     // (e.g. seeks computed from the current position) and read the latest levels.
@@ -148,12 +151,8 @@ fun PlayerGestureOverlay(
     val latestBrightness by rememberUpdatedState(currentBrightness)
     val latestVolume by rememberUpdatedState(currentVolume)
 
-    var localBrightness by remember { mutableFloatStateOf(currentBrightness()) }
-    var localVolume by remember { mutableFloatStateOf(currentVolume()) }
-    var accumulatedSeekDelta by remember { mutableDoubleStateOf(0.0) }
-
-    LaunchedEffect(activeHud, hudDismissJob) {
-        if (activeHud != HudType.NONE) {
+    LaunchedEffect(activeHud, hudDismissJob, hudHeld) {
+        if (activeHud != HudType.NONE && !hudHeld) {
             delay(1500)
             activeHud = HudType.NONE
         }
@@ -193,29 +192,36 @@ fun PlayerGestureOverlay(
                 }
                 .pointerInput(totalWidth, totalHeight) {
                     val touchSlop = viewConfiguration.touchSlop
-                    var startZone: GestureZone? = null
-                    var axis: DragAxis? = null
-                    var downPosition = Offset.Zero
 
                     awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull() ?: continue
+                        // The finger that started the gesture; a second finger never takes over.
+                        var pointer: PointerId? = null
+                        var startZone = GestureZone.CENTER
+                        var axis: DragAxis? = null
+                        var downPosition = Offset.Zero
+                        var seekDelta = 0.0
+                        var level = 0f
+                        var reportedPercent = -1
 
-                            if (startZone == null) {
-                                if (!change.pressed) continue
-                                startZone = classifyGestureZone(change.position.x, totalWidth)
-                                downPosition = change.position
+                        // A restarted pointer loop (size change mid-drag) must not leave the HUD pinned.
+                        try { while (true) {
+                            val event = awaitPointerEvent()
+                            val tracked = pointer
+                            if (tracked == null) {
+                                val down = event.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                                pointer = down.id
+                                startZone = classifyGestureZone(down.position.x, totalWidth)
+                                downPosition = down.position
                                 axis = null
-                                accumulatedSeekDelta = 0.0
+                                seekDelta = 0.0
                                 continue
                             }
 
-                            if (!change.pressed) {
-                                if (axis == DragAxis.HORIZONTAL && accumulatedSeekDelta != 0.0) {
-                                    latestSeekRelative(accumulatedSeekDelta)
-                                }
-                                startZone = null
+                            val change = event.changes.firstOrNull { it.id == tracked }
+                            if (change == null || !change.pressed) {
+                                if (axis == DragAxis.HORIZONTAL && seekDelta != 0.0) latestSeekRelative(seekDelta)
+                                hudHeld = false
+                                pointer = null
                                 axis = null
                                 continue
                             }
@@ -224,17 +230,23 @@ fun PlayerGestureOverlay(
                             if (axis == null) {
                                 val traveled = change.position - downPosition
                                 if (traveled.getDistance() < touchSlop) continue
-                                axis = when (startZone) {
+                                val picked = when (startZone) {
                                     GestureZone.CENTER ->
                                         if (abs(traveled.x) > abs(traveled.y)) DragAxis.HORIZONTAL else DragAxis.NONE
                                     else ->
                                         if (abs(traveled.y) > abs(traveled.x)) DragAxis.VERTICAL else DragAxis.NONE
                                 }
-                                if (axis == DragAxis.VERTICAL && startZone == GestureZone.RIGHT) {
-                                    localVolume = latestVolume().coerceIn(0.0f, 1.0f)
-                                }
-                                if (axis == DragAxis.VERTICAL && startZone == GestureZone.LEFT) {
-                                    localBrightness = latestBrightness().coerceIn(0.01f, 1.0f)
+                                axis = picked
+                                if (picked == DragAxis.VERTICAL) {
+                                    level = if (startZone == GestureZone.RIGHT) {
+                                        latestVolume().coerceIn(0.0f, 1.0f)
+                                    } else {
+                                        latestBrightness().coerceIn(0.01f, 1.0f)
+                                    }
+                                    reportedPercent = (level * 100).toInt()
+                                    hudLevel = level
+                                    activeHud = if (startZone == GestureZone.RIGHT) HudType.VOLUME else HudType.BRIGHTNESS
+                                    hudHeld = true
                                 }
                                 change.consume()
                                 continue
@@ -242,38 +254,33 @@ fun PlayerGestureOverlay(
 
                             val delta = change.position - change.previousPosition
                             when (axis) {
-                                DragAxis.VERTICAL -> when (startZone) {
-                                    GestureZone.LEFT -> {
-                                        val deltaB = calculateBrightnessDelta(delta.y, totalHeight)
-                                        localBrightness = (localBrightness + deltaB).coerceIn(0.01f, 1.0f)
-                                        latestBrightnessChange(localBrightness)
-                                        activeHud = HudType.BRIGHTNESS
-                                        hudDismissJob++
+                                DragAxis.VERTICAL -> {
+                                    val volume = startZone == GestureZone.RIGHT
+                                    level = if (volume) {
+                                        (level + calculateVolumeDelta(delta.y, totalHeight)).coerceIn(0.0f, 1.0f)
+                                    } else {
+                                        (level + calculateBrightnessDelta(delta.y, totalHeight)).coerceIn(0.01f, 1.0f)
                                     }
-                                    GestureZone.RIGHT -> {
-                                        val deltaV = calculateVolumeDelta(delta.y, totalHeight)
-                                        localVolume = (localVolume + deltaV).coerceIn(0.0f, 1.0f)
-                                        latestVolumeChange(localVolume)
-                                        activeHud = HudType.VOLUME
-                                        hudDismissJob++
+                                    // Window brightness and the stream volume only change per whole percent.
+                                    val percent = (level * 100).toInt()
+                                    if (percent != reportedPercent) {
+                                        reportedPercent = percent
+                                        hudLevel = level
+                                        if (volume) latestVolumeChange(level) else latestBrightnessChange(level)
                                     }
-                                    else -> Unit
                                 }
                                 DragAxis.HORIZONTAL -> {
-                                    val deltaS = calculateSeekDeltaSeconds(delta.x, totalWidth)
-                                    accumulatedSeekDelta += deltaS
-                                    val sign = if (accumulatedSeekDelta >= 0) "+" else "-"
-                                    val absVal = abs(accumulatedSeekDelta).toInt()
-                                    val min = absVal / 60
-                                    val sec = absVal % 60
-                                    seekDeltaText = "%s%02d:%02d".format(sign, min, sec)
+                                    seekDelta += calculateSeekDeltaSeconds(delta.x, totalWidth)
+                                    val sign = if (seekDelta >= 0) "+" else "-"
+                                    val absVal = abs(seekDelta).toInt()
+                                    seekDeltaText = "%s%02d:%02d".format(sign, absVal / 60, absVal % 60)
                                     activeHud = HudType.SEEK
-                                    hudDismissJob++
+                                    hudHeld = true
                                 }
                                 DragAxis.NONE, null -> Unit
                             }
                             change.consume()
-                        }
+                        } } finally { hudHeld = false }
                     }
                 }
         ) {
@@ -304,9 +311,9 @@ fun PlayerGestureOverlay(
                     when (activeHud) {
                         HudType.BRIGHTNESS -> {
                             HudIcon(R.drawable.ic_brightness, "밝기")
-                            HudGauge(fraction = localBrightness, volume = false)
+                            HudGauge(fraction = hudLevel)
                             Text(
-                                text = "${(localBrightness * 100).toInt()}%",
+                                text = "${(hudLevel * 100).toInt()}%",
                                 color = DalbitTheme.colors.onGlassPrimary,
                                 style = valueStyle,
                                 modifier = Modifier.weight(1f),
@@ -315,9 +322,9 @@ fun PlayerGestureOverlay(
                         }
                         HudType.VOLUME -> {
                             HudIcon(R.drawable.ic_volume_up, "볼륨")
-                            HudGauge(fraction = localVolume, volume = true)
+                            HudGauge(fraction = hudLevel)
                             Text(
-                                text = "${(localVolume * 100).toInt()}%",
+                                text = "${(hudLevel * 100).toInt()}%",
                                 color = DalbitTheme.colors.onGlassPrimary,
                                 style = valueStyle,
                                 modifier = Modifier.weight(1f),
@@ -355,50 +362,23 @@ private fun HudIcon(@androidx.annotation.DrawableRes icon: Int, contentDescripti
 }
 
 /**
- * 150×4 dp gauge. Volume shows a 0–150 % range so the 100 % tick stays visible; the part above
- * 100 % is the accent color. Brightness is a plain 0–100 % white fill.
+ * 150×4 dp gauge, plain 0–100 % white fill. Volume is the system stream volume, so it tops out at
+ * 100 %; the 100–200 % boost lives in the playback settings audio tab.
  */
 @Composable
-private fun HudGauge(fraction: Float, volume: Boolean) {
-    val scale = if (volume) 1.5f else 1f
+private fun HudGauge(fraction: Float) {
     Box(
-        modifier = Modifier.width(150.dp).height(10.dp),
-        contentAlignment = Alignment.CenterStart
+        modifier = Modifier
+            .width(150.dp)
+            .height(4.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(DalbitTheme.colors.scrubberTrack)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(DalbitTheme.colors.scrubberTrack)
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth((fraction.coerceIn(0f, 1f) / scale))
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .fillMaxHeight()
                 .background(DalbitTheme.colors.onGlassPrimary)
         )
-        if (volume && fraction > 1f) {
-            BoxWithConstraints(Modifier.fillMaxWidth().height(4.dp)) {
-                val width = maxWidth
-                Box(
-                    modifier = Modifier
-                        .offset(x = width / scale)
-                        .width(width * ((fraction.coerceIn(1f, scale) - 1f) / scale))
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.primary)
-                )
-            }
-        }
-        if (volume) {
-            Box(
-                modifier = Modifier
-                    .offset(x = 150.dp / scale - 0.5.dp)
-                    .width(1.dp)
-                    .height(10.dp)
-                    .background(DalbitTheme.colors.scrubberMarker)
-            )
-        }
     }
 }

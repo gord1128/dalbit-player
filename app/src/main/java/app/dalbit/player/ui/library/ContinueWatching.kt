@@ -38,7 +38,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -120,7 +122,8 @@ internal fun ContinueWatchingPane(
                 )
                 Spacer(Modifier.height(16.dp))
             }
-            items(rest.chunked(columns), key = { row -> row.joinToString("|") { it.key } }) { row ->
+            // Keyed by the row's first item: a removal no longer re-keys every row.
+            items(rest.chunked(columns), key = { row -> row.first().key }) { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                     row.forEach { media ->
                         RecentRow(
@@ -174,6 +177,7 @@ private fun LeadStrip(media: RecentMedia, location: String, onOpen: () -> Unit, 
     var menuOpen by remember { mutableStateOf(false) }
     val thumbnail by rememberThumbnail(media.thumbnailPath)
     val shape = RoundedCornerShape(12.dp)
+    val action = if (media.completed) "처음부터 재생" else "이어서 재생"
     Box(
         Modifier
             .fillMaxWidth()
@@ -182,7 +186,7 @@ private fun LeadStrip(media: RecentMedia, location: String, onOpen: () -> Unit, 
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .combinedClickable(
                 role = Role.Button,
-                onClickLabel = "이어서 재생",
+                onClickLabel = action,
                 onClick = onOpen,
                 onLongClick = { menuOpen = true },
                 onLongClickLabel = "목록에서 빼기",
@@ -224,9 +228,11 @@ private fun LeadStrip(media: RecentMedia, location: String, onOpen: () -> Unit, 
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // The whole strip is the button for TalkBack; this pill is its visible affordance.
             PrimaryPillButton(
-                text = if (media.completed) "처음부터 재생" else "이어서 재생",
+                text = action,
                 onClick = onOpen,
+                modifier = Modifier.clearAndSetSemantics { },
                 leadingIcon = R.drawable.ic_play,
             )
         }
@@ -247,7 +253,7 @@ private fun RecentRow(
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val thumbnail by rememberThumbnail(media.thumbnailPath)
+    val thumbnail by rememberThumbnail(media.thumbnailPath, with(LocalDensity.current) { 128.dp.roundToPx() })
     Column(modifier) {
         Box {
             Row(

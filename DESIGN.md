@@ -297,8 +297,8 @@ components:
 - **Icon (`DalbitIconButton`):** 배경 없는 `48dp` 원형 터치 영역 안에 `24dp` 벡터 아이콘을 배치하며 한국어 `contentDescription`을 필수로 둔다.
 
 ### Segmented Choice & Grouping
-- **Segmented Choice (`SegmentedChoice`):** `surface-elevated` 트랙(`10dp` 반경) 위에 선택된 항목만 `primary` 배경 + `on-primary` 글자(`8dp` 반경)로 채운다.
-- **Grouped Section & Group Row (`GroupedSection`, `GroupRow`, `GroupDivider`):** `surface-elevated` 둥근 컨테이너(`12dp`) 안에 최소 높이 `52dp` 행을 넣고 왼쪽 시작 여백 `16dp`를 둔 `1dp` 선(`outline-variant`)으로 나눈다. 오른쪽에는 값 텍스트, 커스텀 컨트롤, 또는 선택 시 `primary` 체크 아이콘을 둔다(화살표 `>` 없음).
+- **Segmented Choice (`SegmentedChoice`):** `surface-elevated` 트랙(`10dp` 반경) 위에 선택된 항목만 `primary` 배경 + `on-primary` 글자(`8dp` 반경)로 채운다. 항목 최소 높이는 터치 기준인 `48dp`다.
+- **Grouped Section & Group Row (`GroupedSection`, `GroupRow`, `GroupDivider`):** `surface-elevated` 둥근 컨테이너(`12dp`) 안에 최소 높이 `52dp` 행을 넣고 왼쪽 시작 여백 `16dp`를 둔 `1dp` 선(`outline-variant`)으로 나눈다. 오른쪽에는 값 텍스트, 커스텀 컨트롤, 또는 선택 시 `primary` 체크 아이콘을 둔다(화살표 `>` 없음). 여러 값 중 하나를 고르는 행만 `selected`를 넘겨 라디오 시맨틱을 쓰고, 동작 행은 버튼 시맨틱을 쓴다.
 
 ### Navigation Drawer
 - **Style:** `surface-sidebar` 배경(`288dp` 폭), `56dp` 높이 알약 행. 선택된 항목만 `primary-container` 배경과 `primary` 글자를 쓰고, 비선택 항목은 `on-surface-variant`를 쓴다.

@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.dalbit.player.R
@@ -179,7 +181,7 @@ fun <T> SegmentedChoice(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 42.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
                     .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(option) }),
@@ -243,7 +245,8 @@ fun GroupDivider(modifier: Modifier = Modifier) {
 /**
  * One row of a [GroupedSection]: label (and optional supporting line) on the left; on the right a
  * value, an accent check when [selected], or a custom [trailing] control. The whole row is the
- * touch target when [onClick] is set — no chevrons.
+ * touch target when [onClick] is set — no chevrons. Pass [selected] only for choice rows; action
+ * rows leave it null so TalkBack does not announce a selection state.
  */
 @Composable
 fun GroupRow(
@@ -251,7 +254,7 @@ fun GroupRow(
     modifier: Modifier = Modifier,
     supporting: String? = null,
     value: String? = null,
-    selected: Boolean = false,
+    selected: Boolean? = null,
     labelColor: Color = MaterialTheme.colorScheme.onSurface,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
@@ -261,8 +264,11 @@ fun GroupRow(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .then(
-                if (onClick != null) Modifier.selectable(selected = selected, role = Role.Button, onClick = onClick)
-                else Modifier
+                when {
+                    onClick == null -> Modifier
+                    selected != null -> Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                    else -> Modifier.clickable(role = Role.Button, onClick = onClick)
+                }
             )
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -287,11 +293,12 @@ fun GroupRow(
             Spacer(Modifier.width(12.dp))
             trailing()
         }
-        if (selected) {
+        if (selected == true) {
             Spacer(Modifier.width(12.dp))
             Icon(
                 painterResource(R.drawable.ic_check),
-                contentDescription = "선택됨",
+                // A selectable row already announces its state.
+                contentDescription = if (onClick != null) null else "선택됨",
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp),
             )
@@ -327,7 +334,8 @@ private fun StepButton(sign: String, label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(48.dp)
-            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Box(
