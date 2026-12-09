@@ -24,6 +24,7 @@ internal interface NativeMpvBridge {
     fun setOption(name: String, value: String): Boolean = false
     fun saveWatchLater(): Boolean = false
     fun deleteWatchLater(): Boolean = false
+    fun stop(): Boolean = false
     fun property(name: String): String? = null
     fun chapters(): List<MediaChapter> = emptyList()
 }
@@ -165,6 +166,8 @@ internal object NativeMpv : NativeMpvBridge {
 
     override fun deleteWatchLater(): Boolean = loadFailure == null && nativeDeleteWatchLater()
 
+    override fun stop(): Boolean = loadFailure == null && nativeStop()
+
     override fun property(name: String): String? =
         if (loadFailure != null || '\u0000' in name) null
         else nativeGetProperty(name)?.toString(Charsets.UTF_8)?.takeIf { it.isNotEmpty() }
@@ -192,6 +195,7 @@ internal object NativeMpv : NativeMpvBridge {
     private external fun nativeConfigure(context: Context, watchLaterDirectory: String, configDirectory: String): Boolean
     private external fun nativeSaveWatchLater(): Boolean
     private external fun nativeDeleteWatchLater(): Boolean
+    private external fun nativeStop(): Boolean
     private external fun nativeGetProperty(name: String): ByteArray?
     private external fun nativeLoad(uri: String): Boolean
     private external fun nativeSetPaused(paused: Boolean): Boolean

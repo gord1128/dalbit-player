@@ -106,7 +106,12 @@ void record_event(const mpv_event* event) {
         case MPV_EVENT_END_FILE: {
             const auto* end = static_cast<mpv_event_end_file*>(event->data);
             if (end->playlist_entry_id == expected_entry_id && expected_entry_id >= 0) {
-                playback_phase = end->reason == MPV_END_FILE_REASON_EOF ? ENDED : FAILED;
+                // A replaced file also ends with STOP, but its entry ID no longer
+                // matches the newly loaded one, so only an explicit stop of the
+                // current entry reaches EMPTY here.
+                playback_phase = end->reason == MPV_END_FILE_REASON_EOF ? ENDED
+                    : end->reason == MPV_END_FILE_REASON_STOP ? EMPTY
+                    : FAILED;
                 reset_buffer_state();
             }
             break;
@@ -376,6 +381,27 @@ Java_app_dalbit_player_playback_NativeMpv_nativeLoad(JNIEnv* env, jobject, jstri
     if (playback_phase == LOADING) log_startup_probe("loadfile-accepted");
     env->ReleaseStringUTFChars(uri, value);
     return playback_phase == LOADING ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_dalbit_player_playback_NativeMpv_nativeStop(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(mpv_mutex);
+    if (!initialized()) return JNI_FALSE;
+    const char* command[] = {"stop", nullptr};
+    // Clear the file state before the command, as destroy() does, so the
+    // asynchronous END_FILE(reason=stop) and queued property changes no longer
+    // describe a loaded file. Like nativeLoad, hold state_mutex across command
+    // acceptance so no event can publish state between the reset and the stop.
+    std::lock_guard<std::mutex> state_lock(state_mutex);
+    resume_after_surface_attach = false;
+    playback_phase = EMPTY;
+    expected_entry_id = -1;
+    active_entry_id = -1;
+    reset_buffer_state();
+#ifndef NDEBUG
+    stats_poll_count = 0;
+#endif
+    return mpv_command(mpv, command) >= 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL

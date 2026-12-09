@@ -555,7 +555,7 @@ class PlayerViewModel(
     // Listed episodes come from a folder grant or the NAS, so they can be reopened later.
     private fun openEpisode(episode: Episode) = openMedia(episode.uri, episode.name, persistentAccess = true)
 
-    /** Leaves the player for the home screen; the engine keeps the file paused until the next opening. */
+    /** Leaves the player for the home screen; the engine pauses and unloads the file so no stream stays open. */
     fun closeMedia() {
         val status = controller.playbackStatus()
         if (status == PlaybackStatus.Playing || status == PlaybackStatus.Paused) persistProgress()
@@ -569,6 +569,7 @@ class PlayerViewModel(
         ++mediaGeneration
         audioFocus.onUserPaused()
         controller.setPaused(true)
+        controller.stop()
         audioFocus.abandonFocus()
         closeSmb()
         pendingMedia = null

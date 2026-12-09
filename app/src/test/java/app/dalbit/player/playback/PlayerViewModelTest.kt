@@ -549,8 +549,21 @@ class PlayerViewModelTest {
         assertEquals(1, controller.watchLaterSaves)
         assertEquals(true, controller.pausedValues.last())
         assertEquals(100.0, viewModel.recent.value.single().positionSeconds, 0.0)
-        // The engine keeps the paused file; polling must not pull the screen back to it.
+        // The fake engine still reports the old file; polling must not pull the screen back to it.
         viewModel.refreshPlaybackState()
+        assertEquals(PlaybackState.Empty, viewModel.state.value)
+    }
+
+    @Test
+    fun `closing the player saves watch-later, stops mpv, then closes SMB`() {
+        val events = mutableListOf<String>()
+        val controller = FakePlaybackController(events = events)
+        val viewModel = PlayerViewModel(controller, closeSmb = { events += "closeSmb" })
+        play(viewModel, controller, video)
+        events.clear()
+        viewModel.closeMedia()
+        assertEquals(1, controller.stops)
+        assertEquals(listOf("saveWatchLater", "stop", "closeSmb"), events)
         assertEquals(PlaybackState.Empty, viewModel.state.value)
     }
 
@@ -733,9 +746,11 @@ class PlayerViewModelTest {
         var time = PlaybackTimeline()
         var watchLaterSaves = 0
         var watchLaterDeletes = 0
+        var stops = 0
         override fun timeline(): PlaybackTimeline = time
-        override fun saveWatchLater(): Boolean { watchLaterSaves++; return true }
+        override fun saveWatchLater(): Boolean { watchLaterSaves++; events?.add("saveWatchLater"); return true }
         override fun deleteWatchLater(): Boolean { watchLaterDeletes++; return true }
+        override fun stop(): Boolean { stops++; events?.add("stop"); return true }
         var chapterList = emptyList<MediaChapter>()
         val properties = mutableMapOf<String, String>()
         override fun property(name: String): String? = properties[name]

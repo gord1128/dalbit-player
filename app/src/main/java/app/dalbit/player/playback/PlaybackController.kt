@@ -26,6 +26,8 @@ interface PlaybackController {
     fun saveWatchLater(): Boolean = false
     /** Forgets the saved resume state of the current file (e.g. after it was watched to the end). */
     fun deleteWatchLater(): Boolean = false
+    /** Detaches the loaded file from the engine, leaving it idle (e.g. when the player closes). */
+    fun stop(): Boolean = false
     /** An engine property as mpv formats it, or null when unavailable. */
     fun property(name: String): String? = null
     fun chapters(): List<MediaChapter> = emptyList()

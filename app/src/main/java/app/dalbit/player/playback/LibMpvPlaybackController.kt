@@ -50,6 +50,8 @@ internal class LibMpvPlaybackController(
 
     override fun deleteWatchLater(): Boolean = initialized && native.deleteWatchLater()
 
+    override fun stop(): Boolean = initialized && native.stop()
+
     override fun property(name: String): String? = if (initialized) native.property(name) else null
 
     override fun chapters(): List<MediaChapter> = if (initialized) native.chapters() else emptyList()
