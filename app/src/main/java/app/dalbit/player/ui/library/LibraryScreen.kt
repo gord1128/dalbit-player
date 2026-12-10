@@ -54,6 +54,7 @@ import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.RecentMedia
 import app.dalbit.player.ui.components.DalbitIconButton
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.update.UpdateState
 import kotlinx.coroutines.launch
 
 /** Where the library's content area points; the drawer is the only navigation. */
@@ -88,6 +89,12 @@ fun LibraryScreen(
     thumbnailCacheBytes: Long,
     onClearThumbnails: () -> Unit,
     onOpenLicenses: () -> Unit,
+    updateState: UpdateState,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onOpenInstallPermission: () -> Unit,
+    onCancelUpdateInstall: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val content: @Composable (Modifier) -> Unit = { contentModifier ->
@@ -106,6 +113,12 @@ fun LibraryScreen(
                 thumbnailCacheBytes = thumbnailCacheBytes,
                 onClearThumbnails = onClearThumbnails,
                 onOpenLicenses = onOpenLicenses,
+                updateState = updateState,
+                onCheckUpdate = onCheckUpdate,
+                onDownloadUpdate = onDownloadUpdate,
+                onInstallUpdate = onInstallUpdate,
+                onOpenInstallPermission = onOpenInstallPermission,
+                onCancelUpdateInstall = onCancelUpdateInstall,
                 modifier = contentModifier,
             )
         }

@@ -23,6 +23,8 @@ val releaseSigningStore: File? = keystoreProps.getProperty("storeFile")
             .all { key -> !keystoreProps.getProperty(key).isNullOrBlank() }
     }
 
+val releaseUpdateFeed = "https://api.github.com/repos/gord1128/dalbit-player/releases/latest"
+
 android {
     namespace = "app.dalbit.player"
     compileSdk = 37
@@ -34,6 +36,8 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+
+        buildConfigField("String", "UPDATE_FEED_URL", "\"$releaseUpdateFeed\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -66,6 +70,9 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            // Local update tests point debug builds at a test feed: -PdalbitUpdateFeed=http://127.0.0.1:8099/latest
+            val debugFeed = providers.gradleProperty("dalbitUpdateFeed").getOrElse(releaseUpdateFeed)
+            buildConfigField("String", "UPDATE_FEED_URL", "\"${debugFeed.replace("\"", "\\\"")}\"")
         }
         release {
             isMinifyEnabled = true
@@ -82,6 +89,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     externalNativeBuild {

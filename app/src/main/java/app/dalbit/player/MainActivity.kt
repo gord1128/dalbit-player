@@ -52,6 +52,7 @@ import app.dalbit.player.subtitles.SidecarCache
 import app.dalbit.player.ui.DalbitApp
 import app.dalbit.player.ui.NasViewModel
 import app.dalbit.player.ui.PipParams
+import app.dalbit.player.update.UpdateViewModel
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var viewModel: PlayerViewModel
     private lateinit var nasViewModel: NasViewModel
+    private lateinit var updateViewModel: UpdateViewModel
     private lateinit var mediaSession: PlayerMediaSession
     private var hostToken = 0L
     /** True between onStart and onStop; the media session is active only while the app is visible. */
@@ -104,6 +106,12 @@ class MainActivity : ComponentActivity() {
             viewModel.refreshPlaybackState()
             stateHandler.postDelayed(this, 250)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Back from the unknown-sources settings screen: the update row continues to 설치.
+        updateViewModel.onResume()
     }
 
     override fun onStart() {
@@ -194,12 +202,14 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     modelClass.isAssignableFrom(NasViewModel::class.java) -> NasViewModel(servers, credentials, DefaultRemoteClients)
+                    modelClass.isAssignableFrom(UpdateViewModel::class.java) -> UpdateViewModel(appContext)
                     else -> throw IllegalArgumentException("Unknown ViewModel class: $modelClass")
                 }) as T
             }
         }
         viewModel = ViewModelProvider(this, factory)[PlayerViewModel::class.java]
         nasViewModel = ViewModelProvider(this, factory)[NasViewModel::class.java]
+        updateViewModel = ViewModelProvider(this, factory)[UpdateViewModel::class.java]
         hostToken = viewModel.bindHost()
         mediaSession = PlayerMediaSession(this, mediaSessionCallbacks)
         inPip.value = isInPictureInPictureMode
@@ -270,6 +280,7 @@ class MainActivity : ComponentActivity() {
             DalbitApp(
                 viewModel = viewModel,
                 nasViewModel = nasViewModel,
+                updateViewModel = updateViewModel,
                 onOpenVideo = { openDocument.launch(arrayOf("video/*")) },
                 onOpenSubtitle = { openSubtitle.launch(arrayOf("*/*")) },
                 onAllowSubtitleFolder = { openSubtitleFolder.launch(null) },

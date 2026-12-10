@@ -4,16 +4,20 @@ import android.view.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import app.dalbit.player.playback.PlayerViewModel
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.update.UpdateViewModel
 
 @Composable
 fun DalbitApp(
     viewModel: PlayerViewModel,
     nasViewModel: NasViewModel,
+    updateViewModel: UpdateViewModel,
     onOpenVideo: () -> Unit,
     onOpenSubtitle: () -> Unit,
     onAllowSubtitleFolder: () -> Unit,
@@ -51,6 +55,14 @@ fun DalbitApp(
     val nasTrustPrompt by nasViewModel.trustPrompt.collectAsState()
     val nasSaveError by nasViewModel.saveError.collectAsState()
     val thumbnailCacheBytes by viewModel.thumbnailCacheBytes.collectAsState()
+    val updateState by updateViewModel.state.collectAsState()
+    val updateConfirmation by updateViewModel.installConfirmation.collectAsState()
+    val context = LocalContext.current
+    // The system install confirmation starts from the foreground UI, never from the receiver.
+    LaunchedEffect(updateConfirmation) {
+        val confirmation = updateConfirmation ?: return@LaunchedEffect
+        updateViewModel.onConfirmationStarted(runCatching { context.startActivity(confirmation) }.isSuccess)
+    }
 
     DalbitTheme {
         Box(Modifier.fillMaxSize()) {
@@ -131,6 +143,12 @@ fun DalbitApp(
                 onNasRetry = nasViewModel::retry,
                 thumbnailCacheBytes = thumbnailCacheBytes,
                 onClearThumbnails = viewModel::clearThumbnails,
+                updateState = updateState,
+                onCheckUpdate = updateViewModel::check,
+                onDownloadUpdate = updateViewModel::download,
+                onInstallUpdate = updateViewModel::install,
+                onOpenInstallPermission = { runCatching { context.startActivity(updateViewModel.installPermissionIntent()) } },
+                onCancelUpdateInstall = updateViewModel::cancelInstall,
                 onSelectFit = viewModel::setFit,
             )
         }

@@ -137,6 +137,12 @@ fun HomeScreen(
     onClearThumbnails: () -> Unit = {},
     onSelectFit: (VideoFit) -> Unit = {},
     shaderFallbackNotice: String? = null,
+    updateState: app.dalbit.player.update.UpdateState = app.dalbit.player.update.UpdateState.Idle,
+    onCheckUpdate: () -> Unit = {},
+    onDownloadUpdate: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
+    onOpenInstallPermission: () -> Unit = {},
+    onCancelUpdateInstall: () -> Unit = {},
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
@@ -590,6 +596,12 @@ fun HomeScreen(
                     thumbnailCacheBytes = thumbnailCacheBytes,
                     onClearThumbnails = onClearThumbnails,
                     onOpenLicenses = { licensesOpen = true },
+                    updateState = updateState,
+                    onCheckUpdate = onCheckUpdate,
+                    onDownloadUpdate = onDownloadUpdate,
+                    onInstallUpdate = onInstallUpdate,
+                    onOpenInstallPermission = onOpenInstallPermission,
+                    onCancelUpdateInstall = onCancelUpdateInstall,
                 )
                 PlaybackState.Loading -> Column(
                     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(24.dp),

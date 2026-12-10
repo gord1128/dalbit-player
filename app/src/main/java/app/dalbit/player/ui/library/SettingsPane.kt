@@ -3,6 +3,7 @@ package app.dalbit.player.ui.library
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import app.dalbit.player.ui.components.GroupDivider
 import app.dalbit.player.ui.components.GroupRow
 import app.dalbit.player.ui.components.GroupedSection
+import app.dalbit.player.update.UpdateState
+import kotlin.math.roundToInt
 
 private const val SOURCE_URL = "https://github.com/gord1128/dalbit-player"
 
@@ -28,6 +31,12 @@ internal fun SettingsPane(
     thumbnailCacheBytes: Long,
     onClearThumbnails: () -> Unit,
     onOpenLicenses: () -> Unit,
+    updateState: UpdateState,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onOpenInstallPermission: () -> Unit,
+    onCancelUpdateInstall: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -62,6 +71,15 @@ internal fun SettingsPane(
         GroupedSection(title = "정보") {
             GroupRow(label = "버전", value = version)
             GroupDivider()
+            UpdateRow(
+                state = updateState,
+                onCheck = onCheckUpdate,
+                onDownload = onDownloadUpdate,
+                onInstall = onInstallUpdate,
+                onOpenPermission = onOpenInstallPermission,
+                onCancelInstall = onCancelUpdateInstall,
+            )
+            GroupDivider()
             GroupRow(
                 label = "소스 코드",
                 value = SOURCE_URL.removePrefix("https://"),
@@ -75,5 +93,56 @@ internal fun SettingsPane(
                 onClick = onOpenLicenses,
             )
         }
+    }
+}
+
+/** 업데이트 row: the state's value, supporting text, and actions. */
+@Composable
+private fun UpdateRow(
+    state: UpdateState,
+    onCheck: () -> Unit,
+    onDownload: () -> Unit,
+    onInstall: () -> Unit,
+    onOpenPermission: () -> Unit,
+    onCancelInstall: () -> Unit,
+) {
+    val value = when (state) {
+        UpdateState.Idle -> null
+        UpdateState.Checking -> "확인 중…"
+        UpdateState.UpToDate -> "최신 버전"
+        is UpdateState.Available -> "새 버전 ${state.release.version}"
+        is UpdateState.Downloading -> state.progress?.let { "받는 중 ${(it * 100).roundToInt()}%" } ?: "받는 중…"
+        is UpdateState.ReadyToInstall -> "${state.release.version} 준비됨"
+        is UpdateState.NeedsPermission, is UpdateState.Failed -> null
+        UpdateState.Installing -> "설치 중…"
+    }
+    val supporting = when (state) {
+        is UpdateState.NeedsPermission -> "설치하려면 달빛의 '출처를 알 수 없는 앱 설치'를 허용해야 합니다"
+        is UpdateState.Failed -> state.message
+        else -> null
+    }
+    val trailing: (@Composable RowScope.() -> Unit)? = when (state) {
+        UpdateState.Idle -> ({ UpdateAction("확인", onCheck) })
+        UpdateState.Checking, is UpdateState.Downloading -> null
+        UpdateState.Installing -> ({ UpdateAction("취소", onCancelInstall) })
+        UpdateState.UpToDate -> ({ UpdateAction("다시 확인", onCheck) })
+        is UpdateState.Available -> ({ UpdateAction("받기", onDownload) })
+        is UpdateState.ReadyToInstall -> ({ UpdateAction("설치", onInstall) })
+        is UpdateState.NeedsPermission -> ({
+            UpdateAction("허용하기", onOpenPermission)
+            UpdateAction("설치", onInstall)
+        })
+        is UpdateState.Failed -> ({ UpdateAction("다시 시도", if (state.release != null) onDownload else onCheck) })
+    }
+    GroupRow(label = "업데이트", supporting = supporting, value = value, trailing = trailing)
+}
+
+@Composable
+private fun UpdateAction(label: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+    ) {
+        Text(label)
     }
 }
