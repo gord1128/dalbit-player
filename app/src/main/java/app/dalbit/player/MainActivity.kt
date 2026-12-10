@@ -189,6 +189,7 @@ class MainActivity : ComponentActivity() {
                             },
                             library = PlaybackLibrary(appContext),
                             thumbnails = app.dalbit.player.playback.ThumbnailStore(File(appContext.cacheDir, "thumbs")),
+                            preferences = app.dalbit.player.playback.PlayerPreferences(appContext),
                             mediaKey = { uri -> app.dalbit.player.data.MediaKeys.of(appContext, uri) },
                         )
                     }

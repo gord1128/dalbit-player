@@ -43,6 +43,8 @@ class PlayerViewModel(
     private val library: PlaybackLibrary? = null,
     /** Last-frame thumbnails for the recent list; null disables capturing. */
     private val thumbnails: ThumbnailStore? = null,
+    /** Upscale and deband choices kept across launches; null starts with both off. */
+    private val preferences: PlayerPreferences? = null,
     /** Identifies the same file across URIs (MediaKeys); the default keeps the URI itself. */
     private val mediaKey: (Uri) -> String = { it.toString() },
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
@@ -200,14 +202,16 @@ class PlayerViewModel(
     val subtitleControls: StateFlow<SubtitleControls> = subtitles.controls
     /** False when no folder grant covers the local video, so sidecar subtitles cannot be found. */
     val subtitleFolderAccess: StateFlow<Boolean> = mutableSubtitleFolderAccess.asStateFlow()
-    private val mutableShader = MutableStateFlow(ShaderPreset.None)
-    private val mutableDeband = MutableStateFlow(false)
+    private val mutableShader = MutableStateFlow(preferences?.shader ?: ShaderPreset.None)
+    private val mutableDeband = MutableStateFlow(preferences?.deband ?: false)
     private val mutableShaderFallbackNotice = MutableStateFlow<String?>(null)
     val shader: StateFlow<ShaderPreset> = mutableShader.asStateFlow()
     val deband: StateFlow<Boolean> = mutableDeband.asStateFlow()
     /** Non-null when an Anime4K selection is temporarily running FSR due to effective frame rate. */
     val shaderFallbackNotice: StateFlow<String?> = mutableShaderFallbackNotice.asStateFlow()
-    private var appliedShader: ShaderPreset = ShaderPreset.None
+    /** What mpv runs; null until a restored non-default choice reaches mpv with the first playback. */
+    private var appliedShader: ShaderPreset? =
+        ShaderPreset.None.takeIf { mutableShader.value == ShaderPreset.None && !mutableDeband.value }
     private var videoFps: Double? = null
 
     fun selectShader(preset: ShaderPreset) {
@@ -215,6 +219,7 @@ class PlayerViewModel(
         val target = effectiveShaderFor(preset)
         if (applyShader(target, mutableDeband.value)) {
             mutableShader.value = preset
+            preferences?.shader = preset
             appliedShader = target
             mutableShaderFallbackNotice.value = fallbackNoticeFor(preset, target)
         } else {
@@ -226,6 +231,7 @@ class PlayerViewModel(
         val target = effectiveShaderFor(mutableShader.value)
         if (applyShader(target, enabled)) {
             mutableDeband.value = enabled
+            preferences?.deband = enabled
             appliedShader = target
             mutableShaderFallbackNotice.value = fallbackNoticeFor(mutableShader.value, target)
         } else {
@@ -251,7 +257,7 @@ class PlayerViewModel(
         }
     }
 
-    private fun fallbackNoticeFor(selected: ShaderPreset, effective: ShaderPreset): String? {
+    private fun fallbackNoticeFor(selected: ShaderPreset, effective: ShaderPreset?): String? {
         if (!selected.isAnime4K() || effective != ShaderPreset.FSR) return null
         val fps = videoFps ?: return null
         val speed = mutableOptions.value.speed
@@ -272,6 +278,7 @@ class PlayerViewModel(
         if (target != appliedShader) {
             if (!applyShader(target, mutableDeband.value)) {
                 mutableShaderFallbackNotice.value = fallbackNoticeFor(selected, appliedShader)
+                mutableControlError.value = "셰이더를 적용할 수 없습니다"
                 return
             }
             appliedShader = target

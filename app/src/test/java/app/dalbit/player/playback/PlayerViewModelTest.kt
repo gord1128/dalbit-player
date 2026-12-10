@@ -783,6 +783,28 @@ class PlayerViewModelTest {
     }
 
     @Test
+    fun `upscale and deband choices reach mpv on the next launch`() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        PlayerViewModel(FakePlaybackController(), applyShader = { _, _ -> true }, preferences = PlayerPreferences(context)).apply {
+            selectShader(ShaderPreset.Anime4K)
+            setDeband(true)
+        }
+        val controller = FakePlaybackController()
+        controller.properties["container-fps"] = "23.976"
+        val applied = mutableListOf<Pair<ShaderPreset, Boolean>>()
+        val viewModel = PlayerViewModel(controller, applyShader = { preset, deband ->
+            applied.add(preset to deband)
+            true
+        }, preferences = PlayerPreferences(context))
+
+        assertEquals(ShaderPreset.Anime4K, viewModel.shader.value)
+        assertEquals(true, viewModel.deband.value)
+        play(viewModel, controller, video)
+
+        assertEquals(listOf(ShaderPreset.Anime4K to true), applied)
+    }
+
+    @Test
     fun `anime4k falls back to fsr on 60fps video while keeping the selected preset`() {
         val controller = FakePlaybackController()
         controller.properties["container-fps"] = "60"
