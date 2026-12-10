@@ -455,6 +455,26 @@ Java_app_dalbit_player_playback_NativeMpv_nativeScreenshot(JNIEnv* env, jobject,
     return written ? JNI_TRUE : JNI_FALSE;
 }
 
+// Writes the rendered window (shaders applied at output resolution, optionally with subtitles) to
+// `path` as PNG. `window` keeps the OSD/subtitles, `scaled` is the upscaled video alone; the plain
+// `video` mode above captures the source frame, where output-resolution shaders never run.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_dalbit_player_playback_NativeMpv_nativeScreenshotWindow(
+    JNIEnv* env, jobject, jstring path, jboolean include_subtitles) {
+    std::lock_guard<std::mutex> lock(mpv_mutex);
+    if (!initialized() || path == nullptr) return JNI_FALSE;
+    const char* value = env->GetStringUTFChars(path, nullptr);
+    if (value == nullptr) return JNI_FALSE;
+    mpv_set_property_string(mpv, "screenshot-format", "png");
+    mpv_set_property_string(mpv, "screenshot-png-compression", "0");
+    mpv_set_property_string(mpv, "screenshot-high-bit-depth", "no");
+    const char* command[] = {
+        "screenshot-to-file", value, include_subtitles == JNI_TRUE ? "window" : "scaled", nullptr};
+    const bool written = mpv_command(mpv, command) >= 0;
+    env->ReleaseStringUTFChars(path, value);
+    return written ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_app_dalbit_player_playback_NativeMpv_nativeSetPaused(JNIEnv*, jobject, jboolean paused) {
     std::lock_guard<std::mutex> lock(mpv_mutex);
