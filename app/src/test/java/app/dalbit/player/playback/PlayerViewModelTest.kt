@@ -820,17 +820,8 @@ class PlayerViewModelTest {
         assertEquals("60fps 영상이라 FSR로 재생 중", viewModel.shaderFallbackNotice.value)
 
         viewModel.setDeband(true)
-        viewModel.selectShader(ShaderPreset.Anime4KPure)
-        assertEquals(ShaderPreset.Anime4KPure, viewModel.shader.value)
         assertEquals("60fps 영상이라 FSR로 재생 중", viewModel.shaderFallbackNotice.value)
-        assertEquals(
-            listOf(
-                ShaderPreset.FSR to false,
-                ShaderPreset.FSR to true,
-                ShaderPreset.FSR to true,
-            ),
-            applied,
-        )
+        assertEquals(listOf(ShaderPreset.FSR to false, ShaderPreset.FSR to true), applied)
     }
 
     @Test

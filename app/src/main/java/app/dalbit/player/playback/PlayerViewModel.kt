@@ -239,9 +239,6 @@ class PlayerViewModel(
         }
     }
 
-    private fun ShaderPreset.isAnime4K(): Boolean =
-        this == ShaderPreset.Anime4K || this == ShaderPreset.Anime4KPure
-
     /** Source frame rate from mpv (`container-fps`, falling back to `estimated-vf-fps`), or null before known. */
     private fun readVideoFps(): Double? =
         listOf("container-fps", "estimated-vf-fps").firstNotNullOfOrNull { name ->
@@ -250,7 +247,7 @@ class PlayerViewModel(
 
     private fun effectiveShaderFor(preset: ShaderPreset): ShaderPreset {
         val fps = videoFps ?: return preset
-        return if (preset.isAnime4K() && fps * mutableOptions.value.speed > ANIME4K_MAX_EFFECTIVE_FPS) {
+        return if (preset == ShaderPreset.Anime4K && fps * mutableOptions.value.speed > ANIME4K_MAX_EFFECTIVE_FPS) {
             ShaderPreset.FSR
         } else {
             preset
@@ -258,7 +255,7 @@ class PlayerViewModel(
     }
 
     private fun fallbackNoticeFor(selected: ShaderPreset, effective: ShaderPreset?): String? {
-        if (!selected.isAnime4K() || effective != ShaderPreset.FSR) return null
+        if (selected != ShaderPreset.Anime4K || effective != ShaderPreset.FSR) return null
         val fps = videoFps ?: return null
         val speed = mutableOptions.value.speed
         val effectiveFps = (fps * speed).roundToInt()

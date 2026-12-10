@@ -30,13 +30,6 @@ class ShaderManagerTest {
     }
 
     @Test
-    fun testAnime4kPureShaderCommandGeneration() {
-        val manager = ShaderManager(context)
-        val command = manager.buildGlslShadersProperty(ShaderPreset.Anime4KPure)
-        assertTrue(command.contains("Anime4K_4K_Pure.glsl"))
-    }
-
-    @Test
     fun testNoneShaderCommandGeneration() {
         val manager = ShaderManager(context)
         val command = manager.buildGlslShadersProperty(ShaderPreset.None)

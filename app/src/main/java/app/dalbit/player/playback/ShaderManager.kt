@@ -7,8 +7,7 @@ import java.io.FileOutputStream
 enum class ShaderPreset {
     None,
     FSR,
-    Anime4K,
-    Anime4KPure
+    Anime4K
 }
 
 internal class ShaderManager(
@@ -25,10 +24,9 @@ internal class ShaderManager(
         val assetManager = context.assets
         val shaderFiles = listOf(
             "FSR.glsl",
-            "Anime4K_ModeA_Fast.glsl",
-            "Anime4K_4K_Pure.glsl"
+            "Anime4K_ModeA_Fast.glsl"
         )
-        // Shaders dropped from the APK (SGSR, ArtCNN) must not linger in app storage.
+        // Shaders dropped from the APK (SGSR, ArtCNN, Anime4K 4K Pure) must not linger in app storage.
         shaderDir.listFiles()?.filter { it.name !in shaderFiles }?.forEach { it.delete() }
         for (name in shaderFiles) {
             val dest = File(shaderDir, name)
@@ -47,7 +45,6 @@ internal class ShaderManager(
             ShaderPreset.None -> ""
             ShaderPreset.FSR -> File(shaderDir, "FSR.glsl").absolutePath
             ShaderPreset.Anime4K -> File(shaderDir, "Anime4K_ModeA_Fast.glsl").absolutePath
-            ShaderPreset.Anime4KPure -> File(shaderDir, "Anime4K_4K_Pure.glsl").absolutePath
         }
     }
 

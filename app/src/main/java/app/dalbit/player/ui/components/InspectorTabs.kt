@@ -98,7 +98,6 @@ fun VideoTabContent(
         ShaderOption(ShaderPreset.None, "끄기", "기본 확대만 사용"),
         ShaderOption(ShaderPreset.FSR, "FSR", "가볍고 발열이 적음"),
         ShaderOption(ShaderPreset.Anime4K, "Anime4K", "선 복원 + 확대, 발열이 큼"),
-        ShaderOption(ShaderPreset.Anime4KPure, "Anime4K (단순)", "링잉 억제 패스 없이 선 복원 + 확대, 발열이 큼"),
     )
 
     InspectorTabColumn(modifier = modifier) {

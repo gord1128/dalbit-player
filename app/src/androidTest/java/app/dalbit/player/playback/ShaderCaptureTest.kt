@@ -53,7 +53,7 @@ class ShaderCaptureTest {
         // A saved shader choice would otherwise override the preset applied below.
         context.getSharedPreferences("player-preferences", Context.MODE_PRIVATE).edit().clear().commit()
 
-        val presets = listOf(ShaderPreset.None, ShaderPreset.FSR, ShaderPreset.Anime4K, ShaderPreset.Anime4KPure)
+        val presets = ShaderPreset.entries
         NativeMpv.destroy()
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(mediaUri), context, app.dalbit.player.MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -1,14 +1,13 @@
 # Bundled mpv shaders
 
-Three GLSL files from two upstream sources ship in the APK. Each file keeps its
+Two GLSL files from two upstream sources ship in the APK. Each file keeps its
 upstream license header, and the full license texts are in
 `app/src/main/assets/licenses/`.
 
 | File | Upstream source | License |
 |---|---|---|
 | `FSR.glsl` | AMD FidelityFX Super Resolution 1.0.2, mpv luma port by agyild | MIT (AMD) |
-| `Anime4K_ModeA_Fast.glsl` | bloc97/Anime4K Mode A pipeline | MIT (bloc97) |
-| `Anime4K_4K_Pure.glsl` | bloc97/Anime4K `Restore_CNN_S` + `Upscale_CNN_x2_S` | MIT (bloc97); the bundled `Anime4K_AutoDownscalePre_x2.glsl` notice is Unlicense |
+| `Anime4K_ModeA_Fast.glsl` | bloc97/Anime4K Mode A pipeline | MIT (bloc97); the bundled `Anime4K_AutoDownscalePre_x2/x4.glsl` notices are Unlicense |
 
 License texts: `fsr.txt`, `anime4k.txt` and `anime4k-unlicense.txt`.
 
@@ -20,8 +19,6 @@ Dalbit modification: RCAS has the same upscaling predicate as EASU. Maximum 2x p
 Anime4K_ModeA_Fast.glsl: mobile adaptation of the Mode A pipeline from bloc97/Anime4K commit 7684e9586f8dcc738af08a1cdceb024cc184f426. Uses official S models instead of the official Fast preset's M models; this is a custom mobile configuration, not the unmodified official Mode A Fast preset.
 Configuration reference: https://github.com/bloc97/Anime4K/blob/7684e9586f8dcc738af08a1cdceb024cc184f426/md/GLSL_Instructions_Mac.md
 Order: Clamp_Highlights, Restore_CNN_S, Upscale_CNN_x2_S, AutoDownscalePre_x2, AutoDownscalePre_x4, Upscale_CNN_x2_S. No CNN weight changes. Pinned S sources are glsl/Restore/Anime4K_Restore_CNN_S.glsl and glsl/Upscale/Anime4K_Upscale_CNN_x2_S.glsl.
-
-Anime4K_4K_Pure.glsl: the Restore_CNN_S blocks followed by the Upscale_CNN_x2_S blocks, without the Mode A clamp/auto-downscale passes. The Unlicense notice for Anime4K_AutoDownscalePre_x2.glsl is bundled at the end of the file.
 
 Galaxy Tab S8 practical profile: use Anime4K for 24fps anime; use FSR for 1080p60. The M pipeline dropped frames even at 1080p24. The S pipeline passed 1080p24 but dropped frames at 1080p60; even an upscale-only S experiment failed the 60fps steady-drop check. `PlayerViewModel` falls back to FSR above 35 effective fps (`container-fps` / `estimated-vf-fps` × speed) while preserving the selected Anime4K preset. GPU milliseconds, battery cost, and universal quality superiority remain unmeasured.
 
