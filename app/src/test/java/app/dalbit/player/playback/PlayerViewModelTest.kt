@@ -122,6 +122,7 @@ class PlayerViewModelTest {
             calls.add(preset to deband)
             preset != ShaderPreset.Anime4K
         })
+        play(viewModel, controller, video)
         viewModel.selectShader(ShaderPreset.FSR)
         viewModel.setDeband(true)
         viewModel.selectShader(ShaderPreset.Anime4K)
@@ -130,6 +131,31 @@ class PlayerViewModelTest {
         assertEquals(listOf(ShaderPreset.FSR to false, ShaderPreset.FSR to true,
             ShaderPreset.Anime4K to true), calls)
         org.junit.Assert.assertNotNull(viewModel.controlError.value)
+    }
+
+    @Test
+    fun `main settings changes with no file open are stored and applied at the next playback`() {
+        val controller = FakePlaybackController()
+        controller.properties["container-fps"] = "23.976"
+        val applied = mutableListOf<Pair<ShaderPreset, Boolean>>()
+        val viewModel = PlayerViewModel(controller, applyShader = { preset, deband ->
+            applied.add(preset to deband)
+            false
+        })
+
+        viewModel.selectShader(ShaderPreset.Anime4K)
+        viewModel.setDeband(true)
+        viewModel.setSubtitleScale(1.2)
+
+        org.junit.Assert.assertNull(viewModel.controlError.value)
+        assertEquals(ShaderPreset.Anime4K, viewModel.shader.value)
+        assertEquals(true, viewModel.deband.value)
+        assertEquals(1.2, viewModel.subtitleScale.value, 0.001)
+        assertEquals(emptyList<Pair<ShaderPreset, Boolean>>(), applied)
+
+        play(viewModel, controller, video)
+        assertEquals(ShaderPreset.Anime4K to true, applied.first())
+        assertEquals("1.2", controller.options["sub-scale"])
     }
 
     @Test

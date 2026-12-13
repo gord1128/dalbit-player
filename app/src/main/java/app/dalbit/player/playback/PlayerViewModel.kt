@@ -242,7 +242,14 @@ class PlayerViewModel(
     private var videoFps: Double? = null
 
     fun selectShader(preset: ShaderPreset) {
-        if (isPlayable() && videoFps == null) videoFps = readVideoFps()
+        // The main settings pane changes this with no file open; the engine takes it at the next playback.
+        if (!isPlayable()) {
+            mutableShader.value = preset
+            preferences?.shader = preset
+            appliedShader = null
+            return
+        }
+        if (videoFps == null) videoFps = readVideoFps()
         val target = effectiveShaderFor(preset)
         if (applyShader(target, mutableDeband.value)) {
             mutableShader.value = preset
@@ -255,6 +262,12 @@ class PlayerViewModel(
     }
 
     fun setDeband(enabled: Boolean) {
+        if (!isPlayable()) {
+            mutableDeband.value = enabled
+            preferences?.deband = enabled
+            appliedShader = null
+            return
+        }
         val target = effectiveShaderFor(mutableShader.value)
         if (applyShader(target, enabled)) {
             mutableDeband.value = enabled
@@ -269,12 +282,14 @@ class PlayerViewModel(
     fun setHardwareDecoding(enabled: Boolean) {
         mutableHardwareDecoding.value = enabled
         preferences?.hardwareDecoding = enabled
-        if (!applyHardwareDecoding(enabled)) mutableControlError.value = "하드웨어 디코딩을 바꿀 수 없습니다"
+        // Without a file open there may be no engine yet; onBecamePlayable applies the stored choice.
+        if (isPlayable() && !applyHardwareDecoding(enabled)) mutableControlError.value = "하드웨어 디코딩을 바꿀 수 없습니다"
     }
 
     fun setAudioPassthrough(enabled: Boolean) {
         mutableAudioPassthrough.value = enabled
         preferences?.audioPassthrough = enabled
+        if (!isPlayable()) return
         if (!controller.setOption("audio-spdif", if (enabled) AUDIO_SPDIF_CODECS else "")) {
             mutableControlError.value = "패스스루를 바꿀 수 없습니다"
             return
@@ -315,7 +330,7 @@ class PlayerViewModel(
         mutableDefaultFit.value = fit
         preferences?.defaultFit = fit
         // A file the user never chose a fit for follows the new default; an explicit choice stays.
-        if (acceptedMedia == null) return
+        if (!isPlayable()) return
         val key = currentKey ?: return
         if (library?.find(key)?.settings?.fit != null) return
         if (applyFit(fit)) mutableOptions.value = mutableOptions.value.copy(fit = fit)
@@ -605,7 +620,8 @@ class PlayerViewModel(
     fun setSubtitleScale(scale: Double) {
         if (!scale.isFinite()) return
         val value = normalizeSubtitleScale(scale)
-        if (!applySubtitleScale(value)) {
+        // With no file open the stored value is applied by onBecamePlayable.
+        if (isPlayable() && !applySubtitleScale(value)) {
             mutableControlError.value = "자막 크기를 바꿀 수 없습니다"
             return
         }
