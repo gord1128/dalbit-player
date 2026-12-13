@@ -3,6 +3,7 @@ package app.dalbit.player.playback
 import android.content.Context
 import android.view.Surface
 import java.io.File
+import app.dalbit.player.subtitles.SubtitleLanguage
 import org.json.JSONArray
 
 internal interface NativeMpvBridge {
@@ -134,9 +135,10 @@ internal object NativeMpv : NativeMpvBridge {
                     val id = track.optLong("id", -1)
                     if (id < 0 || type !in listOf("audio", "sub")) continue
                     val externalFilename = track.optString("externalFilename").takeIf { it.isNotBlank() }
-                    // A sidecar carries no language tag; its name suffix (name.ko.srt) is the only hint.
+                    // A sidecar carries no language tag: try its name suffix (name.ko.srt), then its text.
                     val language = track.optString("language").takeIf { it.isNotBlank() && !it.equals("und", true) }
                         ?: TrackLabels.languageFromFilename(externalFilename)
+                        ?: SubtitleLanguage.guess(externalFilename)
                     val secondary = track.optBoolean("secondary")
                     add(MediaTrack(id, type, track.optString("title"), language,
                         track.optBoolean("selected") && !secondary, track.optBoolean("external"), externalFilename,
