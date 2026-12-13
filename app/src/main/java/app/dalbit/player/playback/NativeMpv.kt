@@ -20,6 +20,12 @@ internal interface NativeMpvBridge {
     fun tracks(): List<MediaTrack> = emptyList()
     fun addSubtitle(uri: String, select: Boolean = true): Boolean = false
     fun selectTrack(type: String, id: Long?): Boolean = false
+    /** Shows subtitle [id] alongside the primary one; null hides it. */
+    fun selectSecondarySubtitle(id: Long?): Boolean = false
+    /** Turns the in-memory mpv log on or off (off clears it); applies to later engines too. */
+    fun setDebugLog(enabled: Boolean) {}
+    /** The in-memory mpv log, oldest line first; unredacted. */
+    fun debugLog(): String = ""
     fun reloadSubtitle(id: Long): Boolean = false
     fun setOption(name: String, value: String): Boolean = false
     fun saveWatchLater(): Boolean = false
@@ -127,10 +133,18 @@ internal object NativeMpv : NativeMpvBridge {
                     val type = track.optString("type")
                     val id = track.optLong("id", -1)
                     if (id < 0 || type !in listOf("audio", "sub")) continue
-                    add(MediaTrack(id, type, track.optString("title"),
-                        track.optString("language").takeIf { it.isNotBlank() },
-                        track.optBoolean("selected"), track.optBoolean("external"),
-                        track.optString("externalFilename").takeIf { it.isNotBlank() }))
+                    val externalFilename = track.optString("externalFilename").takeIf { it.isNotBlank() }
+                    // A sidecar carries no language tag; its name suffix (name.ko.srt) is the only hint.
+                    val language = track.optString("language").takeIf { it.isNotBlank() && !it.equals("und", true) }
+                        ?: TrackLabels.languageFromFilename(externalFilename)
+                    val secondary = track.optBoolean("secondary")
+                    add(MediaTrack(id, type, track.optString("title"), language,
+                        track.optBoolean("selected") && !secondary, track.optBoolean("external"), externalFilename,
+                        codec = track.optString("codec").takeIf { it.isNotBlank() },
+                        channels = track.optInt("channels", 0).takeIf { it > 0 },
+                        isDefault = track.optBoolean("default"),
+                        forced = track.optBoolean("forced"),
+                        secondary = secondary))
                 }
             }
         }.getOrDefault(emptyList())
@@ -159,6 +173,16 @@ internal object NativeMpv : NativeMpvBridge {
         loadFailure == null && type in listOf("audio", "sub") &&
             (id != null && id >= 0 || type == "sub" && id == null) &&
             nativeSelectTrack(type, id ?: -1)
+
+    override fun selectSecondarySubtitle(id: Long?): Boolean =
+        loadFailure == null && (id == null || id >= 0) && nativeSelectSecondarySubtitle(id ?: -1)
+
+    override fun setDebugLog(enabled: Boolean) {
+        if (loadFailure == null) nativeSetDebugLog(enabled)
+    }
+
+    override fun debugLog(): String =
+        if (loadFailure != null) "" else nativeDebugLog()?.toString(Charsets.UTF_8).orEmpty()
 
     override fun reloadSubtitle(id: Long): Boolean =
         loadFailure == null && id >= 0 && nativeReloadSubtitle(id)
@@ -200,6 +224,9 @@ internal object NativeMpv : NativeMpvBridge {
     private external fun nativeAddSubtitle(uri: String, select: Boolean): Boolean
     private external fun nativeSelectTrack(type: String, id: Long): Boolean
     private external fun nativeReloadSubtitle(id: Long): Boolean
+    private external fun nativeSelectSecondarySubtitle(id: Long): Boolean
+    private external fun nativeSetDebugLog(enabled: Boolean)
+    private external fun nativeDebugLog(): ByteArray?
     private external fun nativeSetOption(name: String, value: String): Boolean
     private external fun nativeInitialize(): Boolean
     private external fun nativeConfigure(context: Context, watchLaterDirectory: String, configDirectory: String): Boolean

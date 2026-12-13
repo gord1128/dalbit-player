@@ -1,0 +1,103 @@
+package app.dalbit.player.playback
+
+import java.util.Locale
+
+/** Human labels for mpv track metadata: language names, codec names and channel layouts. */
+internal object TrackLabels {
+    /** ISO 639-2/B and /T codes carried by Matroska/mpv; [Locale] resolves the ISO 639-1 form. */
+    private val ISO_639_2 = mapOf(
+        "jpn" to "ja", "kor" to "ko", "eng" to "en", "chi" to "zh", "zho" to "zh",
+        "ger" to "de", "deu" to "de", "fre" to "fr", "fra" to "fr", "spa" to "es",
+        "ita" to "it", "por" to "pt", "rus" to "ru", "ara" to "ar", "hin" to "hi",
+        "tha" to "th", "vie" to "vi", "ind" to "id", "may" to "ms", "msa" to "ms",
+        "tur" to "tr", "pol" to "pl", "dut" to "nl", "nld" to "nl", "swe" to "sv",
+        "nor" to "no", "dan" to "da", "fin" to "fi", "cze" to "cs", "ces" to "cs",
+        "hun" to "hu", "rum" to "ro", "ron" to "ro", "ukr" to "uk", "heb" to "he",
+        "gre" to "el", "ell" to "el", "per" to "fa", "fas" to "fa", "tam" to "ta",
+        "tel" to "te", "mal" to "ml", "ben" to "bn", "urd" to "ur",
+    )
+
+    /** Two-letter codes plus the three-letter aliases above; anything else is not a language suffix. */
+    private val knownCodes: Set<String> by lazy { Locale.getISOLanguages().toSet() + ISO_639_2.keys }
+
+    private const val UNKNOWN = "und"
+
+    /** Korean name for an mpv `lang` code; null for unknown, raw code when Locale has no name for it. */
+    fun koreanName(code: String?): String? {
+        val raw = code?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val primary = primary(raw)
+        if (primary == UNKNOWN || primary == "mul" || primary == "zxx") return null
+        val tag = ISO_639_2[primary] ?: primary
+        val display = runCatching { Locale.forLanguageTag(tag).getDisplayLanguage(Locale.KOREAN) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() && !it.equals(tag, ignoreCase = true) }
+        return display ?: raw
+    }
+
+    /** Language suffix before the extension of an external subtitle (`name.ko.srt`, `name.kor.smi`). */
+    fun languageFromFilename(filename: String?): String? {
+        val name = filename?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val withoutExtension = name.substringBeforeLast('.', missingDelimiterValue = name)
+        val suffix = withoutExtension.substringAfterLast('.', missingDelimiterValue = "")
+        val primary = primary(suffix)
+        if (primary.isEmpty() || primary == UNKNOWN || primary == "mul" || primary == "zxx" ||
+            primary !in knownCodes) return null
+        return ISO_639_2[primary] ?: primary
+    }
+
+    /** Friendly codec name (AAC, FLAC, Opus, AC-3, ASS, SRT, PGS …); raw name when unmapped. */
+    fun codecName(codec: String?): String? {
+        val raw = codec?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when (val code = raw.lowercase(Locale.US)) {
+            "aac" -> "AAC"
+            "flac" -> "FLAC"
+            "opus" -> "Opus"
+            "ac3" -> "AC-3"
+            "eac3" -> "E-AC-3"
+            "dts" -> "DTS"
+            "dts-hd", "dtshd" -> "DTS-HD"
+            "truehd" -> "TrueHD"
+            "mp3" -> "MP3"
+            "vorbis" -> "Vorbis"
+            "ass", "ssa" -> "ASS"
+            "subrip", "srt" -> "SRT"
+            "smi", "sami" -> "SMI"
+            "hdmv_pgs_subtitle", "pgssub", "pgs" -> "PGS"
+            "dvd_subtitle" -> "DVD"
+            "dvb_subtitle" -> "DVB"
+            "webvtt", "vtt" -> "WebVTT"
+            "mov_text" -> "MOV 텍스트"
+            "text" -> "텍스트"
+            else -> if (code.startsWith("pcm_")) "PCM" else raw.uppercase(Locale.US)
+        }
+    }
+
+    /** Channel layout as mpv users read it: 2.0ch, 5.1ch, 7.1ch … */
+    fun channelsLabel(channels: Int?): String? {
+        val count = channels?.takeIf { it > 0 } ?: return null
+        val layout = when {
+            count == 1 -> "1.0"
+            count == 2 -> "2.0"
+            count >= 6 -> "${count - 1}.1"
+            else -> "$count.0"
+        }
+        return "${layout}ch"
+    }
+
+    /** Supporting line of a track row: language · codec · channels · 기본 · 강제 · 외부 파일. */
+    fun trackDetail(track: MediaTrack): String? {
+        val language = koreanName(track.language)?.takeIf { it != track.displayTitle() }
+        val parts = buildList {
+            if (language != null) add(language)
+            codecName(track.codec)?.let(::add)
+            if (track.type == "audio") channelsLabel(track.channels)?.let(::add)
+            if (track.isDefault) add("기본")
+            if (track.forced) add("강제")
+            if (track.external) add("외부 파일")
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    private fun primary(code: String): String =
+        code.substringBefore('-').substringBefore('_').lowercase(Locale.US)
+}

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -130,7 +131,10 @@ private val BrowserStatusWidth = 120.dp
 @Composable
 fun NasBrowserPane(
     browser: NasBrowserState,
+    pinned: Boolean,
     onGoUp: () -> Unit,
+    onTogglePin: () -> Unit,
+    onOpenPath: (String) -> Unit,
     onOpenFolder: (String) -> Unit,
     onOpenVideo: (Uri, String) -> Unit,
     onRetry: () -> Unit,
@@ -159,6 +163,8 @@ fun NasBrowserPane(
             )
         }
     }
+    // Folders report no size, so 크기 only reorders videos; without two sized videos the choice is dead.
+    val sizedVideos = remember(videos) { videos.count { it.size > 0 } }
 
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp)) {
         BrowserPathRow(
@@ -166,9 +172,16 @@ fun NasBrowserPane(
             showBack = browser.path.isNotEmpty(),
             backEnabled = !browser.loading,
             sort = sort,
-            showSort = error == null,
+            showSort = error == null && sizedVideos >= 2,
+            pinned = pinned,
             onGoUp = onGoUp,
             onSort = { sort = it },
+            onTogglePin = onTogglePin,
+            // Step 0 is the server (share root); step i is the first i path segments.
+            onStep = { index ->
+                onOpenPath(if (index == 0) "" else steps.take(index + 1).drop(1).joinToString("/"))
+            },
+            navEnabled = !browser.loading,
         )
         when {
             browser.loading -> LinearProgressIndicator(
@@ -195,7 +208,10 @@ fun NasBrowserPane(
 
             else -> {
                 BrowserListHeader()
-                LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                // Keyed rows keep the old first row in view after a re-sort; show the new order from its top.
+                val listState = rememberLazyListState()
+                LaunchedEffect(sort) { listState.scrollToItem(0) }
+                LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     items(orderedFolders, key = { "d:${it.name}" }) { entry ->
                         BrowserRow(
                             icon = R.drawable.ic_folder,
@@ -239,8 +255,12 @@ private fun BrowserPathRow(
     backEnabled: Boolean,
     sort: FolderSort,
     showSort: Boolean,
+    pinned: Boolean,
     onGoUp: () -> Unit,
     onSort: (FolderSort) -> Unit,
+    onTogglePin: () -> Unit,
+    onStep: (Int) -> Unit,
+    navEnabled: Boolean,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -255,8 +275,11 @@ private fun BrowserPathRow(
                 enabled = backEnabled,
             )
         }
+        // A deep path keeps the current folder (last step) in view.
+        val pathScroll = rememberScrollState()
+        LaunchedEffect(steps) { pathScroll.scrollTo(pathScroll.maxValue) }
         Row(
-            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            modifier = Modifier.weight(1f).horizontalScroll(pathScroll),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             steps.forEachIndexed { index, step ->
@@ -269,8 +292,21 @@ private fun BrowserPathRow(
                     )
                 }
                 val current = index == steps.lastIndex
+                val stepModifier = if (current) {
+                    Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp)
+                } else {
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(
+                            enabled = navEnabled,
+                            role = Role.Button,
+                            onClickLabel = "$step(으)로 이동",
+                        ) { onStep(index) }
+                        .padding(horizontal = 6.dp)
+                }
                 Box(
-                    modifier = Modifier.height(48.dp).padding(horizontal = 6.dp),
+                    modifier = stepModifier,
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -291,13 +327,19 @@ private fun BrowserPathRow(
                 }
             }
         }
+        DalbitIconButton(
+            icon = R.drawable.ic_pin,
+            contentDescription = if (pinned) "고정 해제" else "폴더 고정",
+            onClick = onTogglePin,
+            tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+        )
         if (showSort) {
             SegmentedChoice(
                 options = FolderSort.entries,
                 selected = sort,
                 label = { it.label },
                 onSelect = onSort,
-                modifier = Modifier.padding(start = 12.dp).width(124.dp),
+                modifier = Modifier.padding(start = 12.dp).width(140.dp),
             )
         }
     }

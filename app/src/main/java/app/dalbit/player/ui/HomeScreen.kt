@@ -7,9 +7,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,6 +27,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import android.net.Uri
 import app.dalbit.player.R
+import app.dalbit.player.data.FolderPin
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.MediaInfo
 import app.dalbit.player.playback.MediaTrack
@@ -44,14 +48,18 @@ import app.dalbit.player.playback.SkipTarget
 import app.dalbit.player.ui.components.ControlCapsule
 import app.dalbit.player.ui.components.DalbitIconButton
 import app.dalbit.player.ui.components.OverlayPillButton
+import app.dalbit.player.ui.components.PlaybackStatsOverlay
 import app.dalbit.player.ui.components.PrimaryPillButton
 import app.dalbit.player.ui.components.SkipButton
 import app.dalbit.player.ui.gestures.PlayerGestureOverlay
 import app.dalbit.player.ui.gestures.handleKeyEvent
+import app.dalbit.player.ui.gestures.isStatsChord
 import app.dalbit.player.ui.theme.DalbitTheme
 import app.dalbit.player.ui.library.LibraryDestination
 import app.dalbit.player.ui.library.LibraryScreen
+import app.dalbit.player.ui.library.PlayerSettingsState
 import app.dalbit.player.playback.VideoFit
+import app.dalbit.player.playback.VideoTransform
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.delay
 
@@ -112,6 +120,9 @@ fun HomeScreen(
     subtitleControls: app.dalbit.player.playback.SubtitleControls = app.dalbit.player.playback.SubtitleControls(),
     onSubDelayChange: (Double) -> Unit = {},
     onSelectEncoding: (app.dalbit.player.playback.SubtitleEncoding) -> Unit = {},
+    onSelectSecondarySubTrack: (Long?) -> Unit = {},
+    subtitleScale: Double = 1.0,
+    onSubtitleScaleChange: (Double) -> Unit = {},
     hasPrevious: Boolean = false,
     hasNext: Boolean = false,
     onPrevious: () -> Unit = {},
@@ -123,6 +134,11 @@ fun HomeScreen(
     onNasRemoveServer: (String) -> Unit = {},
     onNasOpenFolder: (String) -> Unit = {},
     onNasGoUp: () -> Unit = {},
+    onNasOpenPath: (String) -> Unit = {},
+    onNasTogglePin: () -> Unit = {},
+    onNasOpenPin: (String, String) -> Unit = { _, _ -> },
+    onNasRemovePin: (String, String) -> Unit = { _, _ -> },
+    nasPins: List<FolderPin> = emptyList(),
     onNasClose: () -> Unit = {},
     onNasOpenVideo: (android.net.Uri, String) -> Unit = { _, _ -> },
     nasSaving: Boolean = false,
@@ -143,6 +159,20 @@ fun HomeScreen(
     onInstallUpdate: () -> Unit = {},
     onOpenInstallPermission: () -> Unit = {},
     onCancelUpdateInstall: () -> Unit = {},
+    playerSettings: PlayerSettingsState = PlayerSettingsState(),
+    spdifOutput: () -> Boolean = { false },
+    /** Pinch zoom and pan of the video; session-only. */
+    videoTransform: VideoTransform = VideoTransform(),
+    /** On-screen video rect (px) at zoom 1.0, for pinch anchoring and pan limits. */
+    videoArea: () -> Pair<Int, Int>? = { null },
+    onVideoTransform: (scale: Float, panX: Float, panY: Float) -> Unit = { _, _, _ -> },
+    onResetVideoTransform: () -> Unit = {},
+    statsOverlayVisible: Boolean = false,
+    onToggleStatsOverlay: (Boolean) -> Unit = {},
+    /** Seconds until the next episode starts automatically; null while no countdown runs. */
+    autoNextCountdown: Int? = null,
+    onPlayNextNow: () -> Unit = {},
+    onCancelAutoNext: () -> Unit = {},
 ) {
     val ready = state as? PlaybackState.Ready
     val ended = state as? PlaybackState.Ended
@@ -213,12 +243,23 @@ fun HomeScreen(
     }
 
     var inspectorOpen by remember(mediaKey) { mutableStateOf(false) }
+    // A short confirmation after the fit button cycles, so the new label is visible without the drawer.
+    var shownFit by remember(mediaKey) { mutableStateOf(options.fit) }
+    var fitHud by remember(mediaKey) { mutableStateOf<VideoFit?>(null) }
+    LaunchedEffect(options.fit) {
+        if (options.fit == shownFit) return@LaunchedEffect
+        shownFit = options.fit
+        fitHud = options.fit
+        delay(1500)
+        if (fitHud == options.fit) fitHud = null
+    }
     // Touch lock: gestures, controls and keys are ignored until the unlock chip is tapped.
     val locked = touchLocked
     var unlockHintVisible by remember { mutableStateOf(false) }
     var unlockHintToken by remember { mutableIntStateOf(0) }
     var showBuffering by remember(mediaKey) { mutableStateOf(false) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
+    var statsChordKey by remember { mutableStateOf<Key?>(null) }
     var oscOuterHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val clearancePx = with(density) { 12.dp.roundToPx() }
@@ -307,10 +348,26 @@ fun HomeScreen(
             }
         }
     }.onKeyEvent { event ->
-        if (locked || mediaKey == null || event.type != KeyEventType.KeyUp) false
+        // Modifiers may be released before the letter, so the stats chord acts on key down and swallows its key up.
+        if (locked || mediaKey == null) false
+        else if (event.type == KeyEventType.KeyDown &&
+            isStatsChord(event.key, event.isCtrlPressed, event.isAltPressed, event.isShiftPressed)
+        ) {
+            statsChordKey = event.key
+            interact()
+            onToggleStatsOverlay(!statsOverlayVisible)
+            true
+        } else if (event.type == KeyEventType.KeyUp && event.key == statsChordKey) {
+            statsChordKey = null
+            true
+        } else if (event.type != KeyEventType.KeyUp) false
         else handleKeyEvent(
             key = event.key,
             onTogglePlayback = { interact(); if (ended != null) onReplay() else onTogglePlayback() },
+            onToggleStats = { interact(); onToggleStatsOverlay(!statsOverlayVisible) },
+            ctrlPressed = event.isCtrlPressed,
+            altPressed = event.isAltPressed,
+            shiftPressed = event.isShiftPressed,
             onSeekRelative = { delta ->
                 if (timeline.canSeek) {
                     interact()
@@ -338,7 +395,7 @@ fun HomeScreen(
             onClosePanels = {
                 interact()
                 if (inspectorOpen) inspectorOpen = false
-            }
+            },
         )
     }.focusRequester(focusRequester).focusable()) {
         if (mediaKey != null) {
@@ -395,8 +452,53 @@ fun HomeScreen(
                 onVolumeChange = onVolumeChange,
                 currentBrightness = currentBrightness,
                 currentVolume = currentVolume,
+                videoTransform = videoTransform,
+                videoArea = videoArea,
+                onVideoTransform = onVideoTransform,
+                onResetVideoTransform = onResetVideoTransform,
+                onThreeFingerTap = { onToggleStatsOverlay(!statsOverlayVisible) },
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = if (controlsVisible) "재생 조작 숨기기" else "재생 조작 표시" }
             )
+
+            if (!inPip && !locked) PlaybackStatsOverlay(
+                displayName = displayName,
+                mediaInfo = mediaInfo,
+                visible = statsOverlayVisible,
+                onRefresh = onRefreshMediaInfo,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start)
+                    )
+                    .padding(start = 16.dp, top = 72.dp),
+            )
+
+            // Fit confirmation after the capsule's fit button cycles; the drawer may be closed.
+            AnimatedVisibility(
+                visible = fitHud != null && !inPip,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = 84.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(DalbitTheme.colors.glassChip)
+                        .border(1.dp, DalbitTheme.colors.glassBorder, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "화면 ${fitHud?.label.orEmpty()}",
+                        color = DalbitTheme.colors.onGlassPrimary,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    )
+                }
+            }
             // Top scrim, back and file identity: only while the controls are up.
             if (capsuleActuallyVisible) {
                 Box(
@@ -415,7 +517,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                         .padding(start = 12.dp, end = 12.dp, top = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -509,6 +611,25 @@ fun HomeScreen(
                 SkipButton(text = shownSkip?.label.orEmpty(), onClick = onSkipOpening)
             }
 
+            // Auto-next countdown in the same corner: the body plays now, "취소" stops the wait.
+            var shownCountdown by remember(mediaKey) { mutableIntStateOf(0) }
+            autoNextCountdown?.let { shownCountdown = it }
+            AnimatedVisibility(
+                visible = autoNextCountdown != null && !inPip && !locked && !inspectorOpen,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                    .padding(end = 40.dp, bottom = skipBottom),
+            ) {
+                AutoNextChip(
+                    seconds = shownCountdown,
+                    onPlayNow = { interact(); onPlayNextNow() },
+                    onCancel = { interact(); onCancelAutoNext() },
+                )
+            }
+
             if (!inPip && !locked) app.dalbit.player.ui.components.QuickInspectorDrawer(
                 currentFit = options.fit,
                 onSelectFit = onSelectFit,
@@ -518,6 +639,15 @@ fun HomeScreen(
                 shaderFallbackNotice = shaderFallbackNotice,
                 debandEnabled = debandEnabled,
                 onToggleDeband = onToggleDeband,
+                hardwareDecoding = playerSettings.hardwareDecoding,
+                onToggleHardwareDecoding = playerSettings.onToggleHardwareDecoding,
+                audioPassthrough = playerSettings.audioPassthrough,
+                onToggleAudioPassthrough = playerSettings.onToggleAudioPassthrough,
+                loopFile = playerSettings.loopFile,
+                onToggleLoopFile = playerSettings.onToggleLoopFile,
+                spdifOutput = spdifOutput,
+                statsOverlayVisible = statsOverlayVisible,
+                onToggleStatsOverlay = onToggleStatsOverlay,
                 onClose = { inspectorOpen = false; interact() },
                 currentSpeed = options.speed,
                 onSelectSpeed = onSelectSpeed,
@@ -537,6 +667,10 @@ fun HomeScreen(
                 subtitleControls = subtitleControls,
                 onSubDelayChange = onSubDelayChange,
                 onSelectEncoding = onSelectEncoding,
+                secondarySubTrackId = subTracks.firstOrNull { it.secondary }?.id,
+                onSelectSecondarySubTrack = onSelectSecondarySubTrack,
+                subtitleScale = subtitleScale,
+                onSubtitleScaleChange = onSubtitleScaleChange,
                 displayName = ready?.displayName ?: ended?.displayName,
                 mediaUri = ready?.uri?.toString() ?: ended?.uri?.toString(),
                 mediaInfo = mediaInfo,
@@ -577,12 +711,21 @@ fun HomeScreen(
                     onEditServer = { folderEditor = FolderEditor.Edit(it) },
                     onRemoveServer = { deletingServer = it },
                     serverLabel = { it.locationLabel() },
+                    pins = nasPins,
+                    onOpenPin = { pin ->
+                        settingsOpen = false
+                        onNasOpenPin(pin.serverId, pin.path)
+                    },
+                    onRemovePin = { pin -> onNasRemovePin(pin.serverId, pin.path) },
                     folderContent = { contentModifier ->
                         val browser = nasBrowser
                         if (browser != null) {
                             NasBrowserPane(
                                 browser = browser,
+                                pinned = nasPins.any { it.serverId == browser.server.id && it.path == browser.path },
                                 onGoUp = onNasGoUp,
+                                onTogglePin = onNasTogglePin,
+                                onOpenPath = onNasOpenPath,
                                 onOpenFolder = onNasOpenFolder,
                                 onOpenVideo = onNasOpenVideo,
                                 onRetry = onNasRetry,
@@ -602,6 +745,7 @@ fun HomeScreen(
                     onInstallUpdate = onInstallUpdate,
                     onOpenInstallPermission = onOpenInstallPermission,
                     onCancelUpdateInstall = onCancelUpdateInstall,
+                    settings = playerSettings,
                 )
                 PlaybackState.Loading -> Column(
                     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(24.dp),
@@ -697,4 +841,55 @@ private fun playerLocationLabel(uri: Uri?, servers: List<SmbServer>): String {
         .dropLast(1)
         .filter { it.isNotEmpty() }
     return if (parent.isEmpty()) name else "$name · ${parent.joinToString("/")}"
+}
+
+/**
+ * Auto-next countdown in the opening-skip chip's corner: the body starts the next episode now,
+ * "취소" stops the wait.
+ */
+@Composable
+private fun AutoNextChip(seconds: Int, onPlayNow: () -> Unit, onCancel: () -> Unit) {
+    val shape = RoundedCornerShape(6.dp)
+    Row(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(DalbitTheme.colors.glassChip)
+            .border(1.dp, DalbitTheme.colors.onGlassSecondary, shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onPlayNow)
+                .padding(start = 22.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "${seconds}초 후 다음 화",
+                color = DalbitTheme.colors.onGlassPrimary,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+            )
+        }
+        Text(
+            text = "·",
+            color = DalbitTheme.colors.onGlassSecondary,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+        )
+        Box(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onCancel)
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "취소",
+                color = DalbitTheme.colors.onGlassPrimary,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                maxLines = 1,
+            )
+        }
+    }
 }

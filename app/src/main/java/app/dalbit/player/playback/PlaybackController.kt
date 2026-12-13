@@ -21,6 +21,11 @@ interface PlaybackController {
     fun tracks(): List<MediaTrack> = emptyList()
     fun addSubtitle(uri: String, select: Boolean = true): Boolean = false
     fun selectTrack(type: String, id: Long?): Boolean = false
+    /** Shows subtitle [id] alongside the primary one; null hides it. */
+    fun selectSecondarySubtitle(id: Long?): Boolean = false
+    /** In-memory engine log for the debug screen; off clears it. */
+    fun setDebugLog(enabled: Boolean) {}
+    fun debugLog(): String = ""
     fun reloadSubtitle(id: Long): Boolean = false
     fun setOption(name: String, value: String): Boolean = false
     fun saveWatchLater(): Boolean = false

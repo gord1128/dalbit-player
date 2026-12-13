@@ -13,6 +13,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -55,6 +56,8 @@ class PlayerViewModel(
         const val REPLAY_GRACE_MS = 1_500L
         /** Anime4K falls back to FSR above this effective frame rate (video fps * playback speed). */
         const val ANIME4K_MAX_EFFECTIVE_FPS = 35.0
+        /** Bitstream formats an AV receiver can decode; also disables mpv's volume gain. */
+        const val AUDIO_SPDIF_CODECS = "ac3,eac3,dts,dts-hd,truehd"
     }
 
     private val subtitles = SubtitleSession(controller, library)
@@ -200,6 +203,11 @@ class PlayerViewModel(
     val tracks: StateFlow<List<MediaTrack>> = subtitles.tracks
     /** Delay and encoding of the selected subtitle. */
     val subtitleControls: StateFlow<SubtitleControls> = subtitles.controls
+    /** Track id shown as the secondary subtitle above the primary, or null. */
+    val secondarySubtitle: StateFlow<Long?> = subtitles.secondary
+    /** mpv sub-scale for text subtitles, 0.5..2.0; ASS subtitles keep their own styling. */
+    private val mutableSubtitleScale = MutableStateFlow(preferences?.subtitleScale ?: 1.0)
+    val subtitleScale: StateFlow<Double> = mutableSubtitleScale.asStateFlow()
     /** False when no folder grant covers the local video, so sidecar subtitles cannot be found. */
     val subtitleFolderAccess: StateFlow<Boolean> = mutableSubtitleFolderAccess.asStateFlow()
     private val mutableShader = MutableStateFlow(preferences?.shader ?: ShaderPreset.None)
@@ -209,6 +217,25 @@ class PlayerViewModel(
     val deband: StateFlow<Boolean> = mutableDeband.asStateFlow()
     /** Non-null when an Anime4K selection is temporarily running FSR due to effective frame rate. */
     val shaderFallbackNotice: StateFlow<String?> = mutableShaderFallbackNotice.asStateFlow()
+    private val mutableHardwareDecoding = MutableStateFlow(preferences?.hardwareDecoding ?: true)
+    private val mutableAudioPassthrough = MutableStateFlow(preferences?.audioPassthrough ?: false)
+    private val mutablePreferredAudioLanguage = MutableStateFlow(preferences?.preferredAudioLanguage ?: AudioLanguage.Auto)
+    private val mutableAutoPlayNext = MutableStateFlow(preferences?.autoPlayNext ?: false)
+    private val mutableDebugLog = MutableStateFlow(preferences?.debugLog ?: false)
+    private val mutableDefaultFit = MutableStateFlow(preferences?.defaultFit ?: VideoFit.Fit)
+    /** Session-only: a new file always starts without looping. */
+    private val mutableLoopFile = MutableStateFlow(false)
+    val hardwareDecoding: StateFlow<Boolean> = mutableHardwareDecoding.asStateFlow()
+    val audioPassthrough: StateFlow<Boolean> = mutableAudioPassthrough.asStateFlow()
+    val preferredAudioLanguage: StateFlow<AudioLanguage> = mutablePreferredAudioLanguage.asStateFlow()
+    val autoPlayNext: StateFlow<Boolean> = mutableAutoPlayNext.asStateFlow()
+    val debugLog: StateFlow<Boolean> = mutableDebugLog.asStateFlow()
+    val defaultFit: StateFlow<VideoFit> = mutableDefaultFit.asStateFlow()
+    val loopFile: StateFlow<Boolean> = mutableLoopFile.asStateFlow()
+    init {
+        // After the preference states above exist: push the restored choices to the engine.
+        applyEnginePreferences()
+    }
     /** What mpv runs; null until a restored non-default choice reaches mpv with the first playback. */
     private var appliedShader: ShaderPreset? =
         ShaderPreset.None.takeIf { mutableShader.value == ShaderPreset.None && !mutableDeband.value }
@@ -237,6 +264,99 @@ class PlayerViewModel(
         } else {
             mutableControlError.value = "밴딩 제거를 적용할 수 없습니다"
         }
+    }
+
+    fun setHardwareDecoding(enabled: Boolean) {
+        mutableHardwareDecoding.value = enabled
+        preferences?.hardwareDecoding = enabled
+        if (!applyHardwareDecoding(enabled)) mutableControlError.value = "하드웨어 디코딩을 바꿀 수 없습니다"
+    }
+
+    fun setAudioPassthrough(enabled: Boolean) {
+        mutableAudioPassthrough.value = enabled
+        preferences?.audioPassthrough = enabled
+        if (!controller.setOption("audio-spdif", if (enabled) AUDIO_SPDIF_CODECS else "")) {
+            mutableControlError.value = "패스스루를 바꿀 수 없습니다"
+            return
+        }
+        // The output has to reopen for the new bitstream mode; reselecting the current track does that.
+        val aid = tracks.value.firstOrNull { it.type == "audio" && it.selected }?.id
+        if (isPlayable() && aid != null) {
+            if (!controller.selectTrack("audio", aid)) mutableControlError.value = "오디오 트랙을 다시 열 수 없습니다"
+            else subtitles.refreshTracks()
+        }
+    }
+
+    /** Affects the next file load only; the current file keeps its track. */
+    fun setPreferredAudioLanguage(language: AudioLanguage) {
+        mutablePreferredAudioLanguage.value = language
+        preferences?.preferredAudioLanguage = language
+        controller.setOption("alang", language.mpvValue)
+    }
+
+    fun setAutoPlayNext(enabled: Boolean) {
+        mutableAutoPlayNext.value = enabled
+        preferences?.autoPlayNext = enabled
+    }
+
+    fun setDebugLog(enabled: Boolean) {
+        mutableDebugLog.value = enabled
+        preferences?.debugLog = enabled
+        controller.setDebugLog(enabled)
+    }
+
+    /** Drops the collected log while keeping the setting on. */
+    fun clearDebugLog() {
+        controller.setDebugLog(false)
+        if (mutableDebugLog.value) controller.setDebugLog(true)
+    }
+
+    fun setDefaultFit(fit: VideoFit) {
+        mutableDefaultFit.value = fit
+        preferences?.defaultFit = fit
+        // A file the user never chose a fit for follows the new default; an explicit choice stays.
+        if (acceptedMedia == null) return
+        val key = currentKey ?: return
+        if (library?.find(key)?.settings?.fit != null) return
+        if (applyFit(fit)) mutableOptions.value = mutableOptions.value.copy(fit = fit)
+        else mutableControlError.value = "화면 비율을 바꿀 수 없습니다"
+    }
+
+    fun setLoopFile(enabled: Boolean) {
+        mutableLoopFile.value = enabled
+        if (!controller.setOption("loop-file", if (enabled) "inf" else "no")) {
+            mutableControlError.value = "반복 재생을 바꿀 수 없습니다"
+        }
+    }
+
+    /** True while the output is a raw SPDIF bitstream, where the volume boost does nothing. */
+    fun isSpdifOutput(): Boolean =
+        controller.property("audio-out-params/format")?.startsWith("spdif") == true
+
+    /** Device facts and the raw engine log with every URL's credentials and path masked. */
+    fun debugLogText(): String {
+        val facts = buildString {
+            if (!isPlayable()) return@buildString
+            controller.property("current-ao")?.takeIf { it.isNotBlank() }?.let { append("current-ao: $it\n") }
+            controller.property("hwdec-current")?.takeIf { it.isNotBlank() }?.let { append("hwdec-current: $it\n") }
+        }
+        val log = redactLogUrls(controller.debugLog())
+        return when {
+            log.isBlank() -> facts
+            facts.isBlank() -> log
+            else -> facts + "\n" + log
+        }
+    }
+
+    private fun applyHardwareDecoding(enabled: Boolean): Boolean =
+        controller.setOption("hwdec", if (enabled) "mediacodec-copy" else "no")
+
+    /** Pushes the persisted engine options to mpv; re-run when a file becomes playable. */
+    private fun applyEnginePreferences() {
+        applyHardwareDecoding(mutableHardwareDecoding.value)
+        controller.setOption("audio-spdif", if (mutableAudioPassthrough.value) AUDIO_SPDIF_CODECS else "")
+        controller.setOption("alang", mutablePreferredAudioLanguage.value.mpvValue)
+        controller.setDebugLog(mutableDebugLog.value)
     }
 
     /** Source frame rate from mpv (`container-fps`, falling back to `estimated-vf-fps`), or null before known. */
@@ -324,9 +444,16 @@ class PlayerViewModel(
         // IO work only sees snapshots of this video's memory, never the live main-thread state.
         val charsets = subtitles.charsetSnapshot()
         val picks = subtitles.rememberedPicked
-        mutableOptions.value = mutableOptions.value.copy(fit = record?.settings?.fit ?: VideoFit.Fit)
+        mutableOptions.value = mutableOptions.value.copy(
+            fit = record?.settings?.fit ?: preferences?.defaultFit ?: VideoFit.Fit,
+        )
         mutableMediaInfo.value = null
         mutableSubtitleFolderAccess.value = true
+        // Looping is a per-file choice; a newly opened file always starts unlooped.
+        if (mutableLoopFile.value) {
+            mutableLoopFile.value = false
+            controller.setOption("loop-file", "no")
+        }
         pausePendingLoad = false
         mutableTimeline.value = PlaybackTimeline()
         mutableControlError.value = null
@@ -469,6 +596,23 @@ class PlayerViewModel(
         if (!subtitles.setDelay(seconds)) mutableControlError.value = "자막 싱크를 바꿀 수 없습니다"
     }
 
+    /** Shows [id] as the secondary subtitle (at the top of the screen), or hides it with null. */
+    fun selectSecondarySubtitle(id: Long?) {
+        if (!subtitles.selectSecondary(id)) mutableControlError.value = "보조 자막을 바꿀 수 없습니다"
+    }
+
+    /** 50%..200% in 10% steps, remembered for every video. */
+    fun setSubtitleScale(scale: Double) {
+        if (!scale.isFinite()) return
+        val value = normalizeSubtitleScale(scale)
+        if (!applySubtitleScale(value)) {
+            mutableControlError.value = "자막 크기를 바꿀 수 없습니다"
+            return
+        }
+        mutableSubtitleScale.value = value
+        preferences?.subtitleScale = value
+    }
+
     /** Re-decodes the selected external subtitle with [encoding] and remembers it for this video. */
     fun setSubtitleEncoding(encoding: SubtitleEncoding) {
         val reencode = reencodeSubtitle ?: return
@@ -509,6 +653,8 @@ class PlayerViewModel(
             return
         }
         pendingMedia = null
+        // alang is read when the file loads; the current file keeps its track.
+        controller.setOption("alang", mutablePreferredAudioLanguage.value.mpvValue)
         controller.load(preparedUri ?: uri).fold(
             onSuccess = {
                 acceptedMedia = uri to displayName
@@ -562,10 +708,15 @@ class PlayerViewModel(
         mutableSkipPrompt.value = if (skipDismissed || state !is PlaybackState.Ready) null
             else ChapterSkip.activeAt(openingTarget, timeline.positionSeconds)
         when {
-            state is PlaybackState.Ended && !wasEnded -> markWatched()
+            state is PlaybackState.Ended && !wasEnded -> {
+                markWatched()
+                startAutoNextCountdown()
+            }
             state is PlaybackState.Ready && state.isPlaying && clock() - lastProgressSave >= PROGRESS_INTERVAL_MS ->
                 persistProgress()
         }
+        // Replaying or opening another file ends the wait for the next episode.
+        if (state !is PlaybackState.Ended) cancelAutoNext()
         // The size arrives with the first decoded frame, often a few polls after the file loaded.
         if (playable && mutableVideoSize.value == null) mutableVideoSize.value = readVideoSize()
         if (playable && videoFps == null) {
@@ -589,6 +740,8 @@ class PlayerViewModel(
         syncEffectiveShader()
         // panscan/keepaspect are global in mpv: the previous file's fit would leak otherwise.
         applyFit(current.fit)
+        applySubtitleScale(mutableSubtitleScale.value)
+        applyEnginePreferences()
         val timeline = controller.timeline()
         // mpv did not restore this URI's own watch-later: resume from the library position once, if it is still at the start.
         val resume = pendingResumeSeconds
@@ -795,6 +948,8 @@ class PlayerViewModel(
             return
         }
         mutableOptions.value = mutableOptions.value.copy(fit = fit)
+        // A new fit re-frames the video, so the old zoom/pan would point at the wrong edges.
+        resetVideoTransform()
         val (uri, name) = acceptedMedia ?: return
         val key = currentKey ?: return
         library?.update(key, uri.toString(), name) { it.copy(settings = it.settings.copy(fit = fit)) }
@@ -829,6 +984,14 @@ class PlayerViewModel(
         val (uri, _) = acceptedMedia ?: run { mutableMediaInfo.value = null; return }
         if (!isPlayable()) return
         val decoder = controller.property("hwdec-current")
+        // osd-dimensions is the whole OSD rect; the margins are the letterbox around the video.
+        val osdWidth = controller.property("osd-dimensions/w")?.toIntOrNull()?.takeIf { it > 0 }
+        val osdHeight = controller.property("osd-dimensions/h")?.toIntOrNull()?.takeIf { it > 0 }
+        val marginLeft = controller.property("osd-dimensions/ml")?.toIntOrNull() ?: 0
+        val marginRight = controller.property("osd-dimensions/mr")?.toIntOrNull() ?: 0
+        val marginTop = controller.property("osd-dimensions/mt")?.toIntOrNull() ?: 0
+        val marginBottom = controller.property("osd-dimensions/mb")?.toIntOrNull() ?: 0
+        val effectiveShader = effectiveShaderFor(mutableShader.value)
         mutableMediaInfo.value = MediaInfo(
             decoder = decoder,
             // Unavailable (null) means the decoder is not up yet, not software decoding.
@@ -845,6 +1008,23 @@ class PlayerViewModel(
                 else -> "네트워크"
             },
             cacheSeconds = controller.property("demuxer-cache-duration")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 },
+            shader = effectiveShader,
+            shaderFallbackNotice = fallbackNoticeFor(mutableShader.value, effectiveShader),
+            outputWidth = osdWidth?.let { width -> (width - marginLeft - marginRight).takeIf { it > 0 } },
+            outputHeight = osdHeight?.let { height -> (height - marginTop - marginBottom).takeIf { it > 0 } },
+            displayFps = controller.property("display-fps")?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 },
+            decoderDropCount = controller.property("decoder-frame-drop-count")?.toIntOrNull(),
+            frameDropCount = controller.property("frame-drop-count")?.toIntOrNull(),
+            audioCodec = controller.property("audio-codec-name")?.takeIf { it.isNotBlank() },
+            audioSampleRate = controller.property("audio-params/samplerate")?.toDoubleOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 }?.roundToInt(),
+            audioChannelCount = controller.property("audio-params/channel-count")?.toIntOrNull(),
+            audioOutput = controller.property("current-ao")?.takeIf { it.isNotBlank() },
+            audioOutFormat = controller.property("audio-out-params/format")?.takeIf { it.isNotBlank() },
+            avSyncSeconds = controller.property("avsync")?.toDoubleOrNull()?.takeIf { it.isFinite() },
+            videoBitrate = controller.property("video-bitrate")?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 },
+            audioBitrate = controller.property("audio-bitrate")?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 },
+            cacheSpeed = controller.property("cache-speed")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 },
         )
     }
 
@@ -853,6 +1033,9 @@ class PlayerViewModel(
     }
 
     private fun decimal(value: Double) = String.format(Locale.US, "%.2f", value)
+
+    private fun applySubtitleScale(scale: Double): Boolean =
+        controller.setOption("sub-scale", String.format(Locale.US, "%.1f", scale))
 
     fun pauseForBecomingNoisy() {
         audioFocus.onUserPaused()
@@ -901,6 +1084,7 @@ class PlayerViewModel(
 
     fun replay() {
         val ended = mutableState.value as? PlaybackState.Ended ?: return
+        cancelAutoNext()
         if (!audioFocus.requestFocus()) {
             mutableControlError.value = "오디오 포커스를 얻지 못했습니다"
             return
@@ -933,8 +1117,102 @@ class PlayerViewModel(
         return width to height
     }
 
+    // --- Pinch zoom / pan ---------------------------------------------------
+
+    private val mutableVideoTransform = MutableStateFlow(VideoTransform())
+    /** Session-only pinch zoom (1.0..4.0) and pan; mpv resets the same options on the next file. */
+    val videoTransform: StateFlow<VideoTransform> = mutableVideoTransform.asStateFlow()
+
+    /** Applies [scale] (1.0..4.0) and pan as fractions of the scaled video size; called at gesture rate. */
+    fun setVideoTransform(scale: Float, panX: Float, panY: Float) {
+        if (!isPlayable()) return
+        if (!scale.isFinite() || !panX.isFinite() || !panY.isFinite()) return
+        val clamped = scale.coerceIn(1f, 4f)
+        // video-zoom is log2 of the on-screen scale.
+        val zoom = kotlin.math.ln(clamped.toDouble()) / kotlin.math.ln(2.0)
+        val applied = controller.setOption("video-zoom", String.format(Locale.US, "%.3f", zoom)) &&
+            controller.setOption("video-pan-x", String.format(Locale.US, "%.4f", panX.toDouble())) &&
+            controller.setOption("video-pan-y", String.format(Locale.US, "%.4f", panY.toDouble()))
+        if (applied) mutableVideoTransform.value = VideoTransform(clamped, panX, panY)
+    }
+
+    fun resetVideoTransform() {
+        mutableVideoTransform.value = VideoTransform()
+        if (!isPlayable()) return
+        controller.setOption("video-zoom", "0")
+        controller.setOption("video-pan-x", "0")
+        controller.setOption("video-pan-y", "0")
+    }
+
+    /** On-screen video rect (px) at zoom 1.0, from the OSD rect and its letterbox margins. */
+    fun videoAreaSize(): Pair<Int, Int>? {
+        if (!isPlayable()) return null
+        val osdWidth = controller.property("osd-dimensions/w")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val osdHeight = controller.property("osd-dimensions/h")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val marginX = (controller.property("osd-dimensions/ml")?.toIntOrNull() ?: 0) +
+            (controller.property("osd-dimensions/mr")?.toIntOrNull() ?: 0)
+        val marginY = (controller.property("osd-dimensions/mt")?.toIntOrNull() ?: 0) +
+            (controller.property("osd-dimensions/mb")?.toIntOrNull() ?: 0)
+        val scale = mutableVideoTransform.value.scale
+        val width = ((osdWidth - marginX) / scale).roundToInt()
+        val height = ((osdHeight - marginY) / scale).roundToInt()
+        return if (width > 0 && height > 0) width to height else null
+    }
+
+    // --- Stats overlay ------------------------------------------------------
+
+    private val mutableStatsOverlay = MutableStateFlow(false)
+    /** Session-only: the video statistics panel is hidden on every launch. */
+    val statsOverlayVisible: StateFlow<Boolean> = mutableStatsOverlay.asStateFlow()
+
+    fun setStatsOverlayVisible(visible: Boolean) {
+        mutableStatsOverlay.value = visible
+    }
+
+    fun toggleStatsOverlay() {
+        mutableStatsOverlay.value = !mutableStatsOverlay.value
+    }
+
+    // --- Auto play next -----------------------------------------------------
+
+    private val mutableAutoNextCountdown = MutableStateFlow<Int?>(null)
+    /** Seconds left before the next episode starts; null while no countdown runs. */
+    val autoNextCountdown: StateFlow<Int?> = mutableAutoNextCountdown.asStateFlow()
+    private var autoNextJob: Job? = null
+
+    private fun startAutoNextCountdown() {
+        cancelAutoNext()
+        // Never queue a countdown in tests or without a next episode to open.
+        if (preferences?.autoPlayNext != true) return
+        if (mutableLoopFile.value) return
+        if (mutableEpisodes.value.next == null) return
+        autoNextJob = viewModelScope.launch {
+            for (remaining in 5 downTo 1) {
+                mutableAutoNextCountdown.value = remaining
+                delay(1000)
+            }
+            mutableAutoNextCountdown.value = null
+            autoNextJob = null
+            playNext()
+        }
+    }
+
+    fun cancelAutoNext() {
+        autoNextJob?.cancel()
+        autoNextJob = null
+        mutableAutoNextCountdown.value = null
+    }
+
+    /** The countdown chip's body: skip the wait and open the next episode now. */
+    fun playNextNow() {
+        cancelAutoNext()
+        playNext()
+    }
+
     private fun resetPlayerControls() {
         mutableTouchLocked.value = false
+        mutableVideoTransform.value = VideoTransform()
+        cancelAutoNext()
         mutableSkipPrompt.value = null
         openingTarget = null
         skipDismissed = false
@@ -949,3 +1227,6 @@ class PlayerViewModel(
         controller.setSubtitlePosition(position)
     }
 }
+
+/** 0.5..2.0 in 10% steps, so repeated ±10% taps never drift into odd values. */
+internal fun normalizeSubtitleScale(scale: Double): Double = (scale.coerceIn(0.5, 2.0) * 10).roundToInt() / 10.0

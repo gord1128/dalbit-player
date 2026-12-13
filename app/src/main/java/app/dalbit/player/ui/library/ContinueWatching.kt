@@ -58,6 +58,7 @@ import app.dalbit.player.ui.components.SecondaryPillButton
 import app.dalbit.player.ui.components.SegmentedChoice
 import app.dalbit.player.ui.components.rememberThumbnail
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.PaneTitleStyle
 
 private enum class RecentOrder(val label: String) { Recent("최근"), Name("이름") }
 
@@ -76,15 +77,18 @@ internal fun ContinueWatchingPane(
 ) {
     var order by rememberSaveable { mutableStateOf(RecentOrder.Recent) }
     if (recent.isEmpty()) {
-        Column(modifier.padding(horizontal = 40.dp, vertical = 28.dp)) {
-            PaneTitle("이어서 보기")
-            Spacer(Modifier.height(120.dp))
-            EmptyState(
-                title = "아직 본 영상이 없습니다",
-                body = "이 기기나 네트워크 폴더에서 영상을 열면 여기에서 이어 볼 수 있습니다.",
-            ) {
-                PrimaryPillButton("이 기기에서 열기", onOpenDevice)
-                SecondaryPillButton("네트워크 폴더 추가", onAddServer)
+        BoxWithConstraints(modifier) {
+            val horizontal = if (maxWidth >= 600.dp) 40.dp else 24.dp
+            Column(Modifier.padding(horizontal = horizontal, vertical = 28.dp)) {
+                PaneTitle("이어서 보기")
+                Spacer(Modifier.height(120.dp))
+                EmptyState(
+                    title = "아직 본 영상이 없습니다",
+                    body = "이 기기나 네트워크 폴더에서 영상을 열면 여기에서 이어 볼 수 있습니다.",
+                ) {
+                    PrimaryPillButton("이 기기에서 열기", onOpenDevice)
+                    SecondaryPillButton("네트워크 폴더 추가", onAddServer)
+                }
             }
         }
         return
@@ -146,7 +150,7 @@ internal fun PaneTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         color = MaterialTheme.colorScheme.onSurface,
-        style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+        style = PaneTitleStyle,
         modifier = modifier,
     )
 }

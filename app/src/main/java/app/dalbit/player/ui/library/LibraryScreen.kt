@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.dalbit.player.R
+import app.dalbit.player.data.FolderPin
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.RecentMedia
 import app.dalbit.player.ui.components.DalbitIconButton
@@ -85,6 +86,9 @@ fun LibraryScreen(
     onEditServer: (SmbServer) -> Unit,
     onRemoveServer: (SmbServer) -> Unit,
     serverLabel: (SmbServer) -> String,
+    pins: List<FolderPin>,
+    onOpenPin: (FolderPin) -> Unit,
+    onRemovePin: (FolderPin) -> Unit,
     folderContent: @Composable (Modifier) -> Unit,
     thumbnailCacheBytes: Long,
     onClearThumbnails: () -> Unit,
@@ -95,6 +99,7 @@ fun LibraryScreen(
     onInstallUpdate: () -> Unit,
     onOpenInstallPermission: () -> Unit,
     onCancelUpdateInstall: () -> Unit,
+    settings: PlayerSettingsState,
     modifier: Modifier = Modifier,
 ) {
     val content: @Composable (Modifier) -> Unit = { contentModifier ->
@@ -110,6 +115,7 @@ fun LibraryScreen(
             )
             is LibraryDestination.Folder -> folderContent(contentModifier)
             LibraryDestination.Settings -> SettingsPane(
+                settings = settings,
                 thumbnailCacheBytes = thumbnailCacheBytes,
                 onClearThumbnails = onClearThumbnails,
                 onOpenLicenses = onOpenLicenses,
@@ -143,6 +149,9 @@ fun LibraryScreen(
                         onAddServer = onAddServer,
                         onEditServer = onEditServer,
                         onRemoveServer = onRemoveServer,
+                        pins = pins,
+                        onOpenPin = onOpenPin,
+                        onRemovePin = onRemovePin,
                         modifier = Modifier.safeDrawingPadding(),
                     )
                 }
@@ -174,6 +183,9 @@ fun LibraryScreen(
                             onAddServer = { closeThen(onAddServer) },
                             onEditServer = { closeThen { onEditServer(it) } },
                             onRemoveServer = { closeThen { onRemoveServer(it) } },
+                            pins = pins,
+                            onOpenPin = { closeThen { onOpenPin(it) } },
+                            onRemovePin = { closeThen { onRemovePin(it) } },
                         )
                     }
                 },
@@ -207,6 +219,9 @@ private fun LibraryDrawer(
     onAddServer: () -> Unit,
     onEditServer: (SmbServer) -> Unit,
     onRemoveServer: (SmbServer) -> Unit,
+    pins: List<FolderPin>,
+    onOpenPin: (FolderPin) -> Unit,
+    onRemovePin: (FolderPin) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxHeight().padding(horizontal = 12.dp, vertical = 16.dp)) {
@@ -264,6 +279,41 @@ private fun LibraryDrawer(
                     }
                 }
             }
+            val pinned = pins.filter { pin -> servers.any { it.id == pin.serverId } }
+            if (pinned.isNotEmpty()) {
+                Text(
+                    "고정한 폴더",
+                    color = DalbitTheme.colors.textTertiary,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
+                )
+                pinned.forEach { pin ->
+                    val server = servers.firstOrNull { it.id == pin.serverId } ?: return@forEach
+                    var menuOpen by remember(pin) { mutableStateOf(false) }
+                    Box {
+                        DrawerRow(
+                            icon = R.drawable.ic_pin,
+                            label = pinLabel(pin, server.name),
+                            supporting = server.name,
+                            selected = false,
+                            onClick = { onOpenPin(pin) },
+                            onLongClick = { menuOpen = true },
+                            onLongClickLabel = "고정 해제",
+                        )
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("고정 해제") },
+                                leadingIcon = { Icon(painterResource(R.drawable.ic_pin), null, Modifier.size(20.dp)) },
+                                onClick = { menuOpen = false; onRemovePin(pin) },
+                            )
+                        }
+                    }
+                }
+            }
             DrawerRow(
                 icon = R.drawable.ic_add,
                 label = "네트워크 폴더 추가",
@@ -297,8 +347,7 @@ private fun DrawerRow(
     val colors = MaterialTheme.colorScheme
     val content = when {
         selected -> colors.onPrimaryContainer
-        muted -> colors.onSurfaceVariant
-        else -> colors.onSurface
+        else -> colors.onSurfaceVariant
     }
     Row(
         modifier = Modifier
@@ -320,7 +369,7 @@ private fun DrawerRow(
         Icon(
             painterResource(icon),
             contentDescription = null,
-            tint = if (selected) colors.onPrimaryContainer else if (muted) colors.onSurfaceVariant else colors.secondary,
+            tint = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
             modifier = Modifier.size(24.dp),
         )
         Column(Modifier.weight(1f)) {
@@ -346,6 +395,10 @@ private fun DrawerRow(
         }
     }
 }
+
+/** The sidebar label of a pinned folder: its last path segment, or the server name for the share root. */
+internal fun pinLabel(pin: FolderPin, serverName: String): String =
+    pin.path.split('/').lastOrNull { it.isNotEmpty() } ?: serverName
 
 /** "거실 NAS" for a network URI whose host matches a saved folder, "이 기기" for local files. */
 internal fun locationLabel(uri: String, servers: List<SmbServer>): String {

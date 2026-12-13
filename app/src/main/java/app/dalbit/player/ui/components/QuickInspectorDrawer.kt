@@ -70,6 +70,10 @@ fun QuickInspectorDrawer(
     subtitleControls: SubtitleControls = SubtitleControls(),
     onSubDelayChange: (Double) -> Unit = {},
     onSelectEncoding: (SubtitleEncoding) -> Unit = {},
+    secondarySubTrackId: Long? = null,
+    onSelectSecondarySubTrack: (Long?) -> Unit = {},
+    subtitleScale: Double = 1.0,
+    onSubtitleScaleChange: (Double) -> Unit = {},
     mediaUri: String? = null,
     displayName: String? = null,
     mediaInfo: MediaInfo? = null,
@@ -79,6 +83,15 @@ fun QuickInspectorDrawer(
     onSelectFit: (VideoFit) -> Unit = {},
     initialTab: InspectorTab = InspectorTab.Video,
     shaderFallbackNotice: String? = null,
+    hardwareDecoding: Boolean = true,
+    onToggleHardwareDecoding: (Boolean) -> Unit = {},
+    audioPassthrough: Boolean = false,
+    onToggleAudioPassthrough: (Boolean) -> Unit = {},
+    loopFile: Boolean = false,
+    onToggleLoopFile: (Boolean) -> Unit = {},
+    spdifOutput: () -> Boolean = { false },
+    statsOverlayVisible: Boolean = false,
+    onToggleStatsOverlay: (Boolean) -> Unit = {},
 ) {
     AnimatedVisibility(
         visible = isOpen,
@@ -165,6 +178,10 @@ fun QuickInspectorDrawer(
                             onSelectFit = onSelectFit,
                             mediaInfo = mediaInfo,
                             shaderFallbackNotice = shaderFallbackNotice,
+                            hardwareDecoding = hardwareDecoding,
+                            onToggleHardwareDecoding = onToggleHardwareDecoding,
+                            loopFile = loopFile,
+                            onToggleLoopFile = onToggleLoopFile,
                         )
                         InspectorTab.Audio -> AudioTabContent(
                             audioTracks = audioTracks,
@@ -174,6 +191,9 @@ fun QuickInspectorDrawer(
                             onAudioDelayChange = onAudioDelayChange,
                             volumePercent = volumePercent,
                             onVolumePercentChange = onVolumePercentChange,
+                            passthroughEnabled = audioPassthrough,
+                            onTogglePassthrough = onToggleAudioPassthrough,
+                            spdifOutput = spdifOutput,
                         )
                         InspectorTab.Subtitles -> SubtitlesTabContent(
                             subTracks = subTracks,
@@ -185,12 +205,18 @@ fun QuickInspectorDrawer(
                             controls = subtitleControls,
                             onSubDelayChange = onSubDelayChange,
                             onSelectEncoding = onSelectEncoding,
+                            secondarySubId = secondarySubTrackId,
+                            onSelectSecondary = onSelectSecondarySubTrack,
+                            subtitleScale = subtitleScale,
+                            onSubtitleScaleChange = onSubtitleScaleChange,
                         )
                         InspectorTab.Info -> InfoTabContent(
                             mediaUri = mediaUri,
                             displayName = displayName,
                             mediaInfo = mediaInfo,
                             onRefreshMediaInfo = onRefreshMediaInfo,
+                            statsOverlayVisible = statsOverlayVisible,
+                            onToggleStatsOverlay = onToggleStatsOverlay,
                         )
                     }
                 }

@@ -13,9 +13,12 @@ data class SubtitleStyle(
 data class ExternalSubtitle(val uri: String, val name: String)
 
 data class MediaSettings(
-    val fit: VideoFit = VideoFit.Fit,
+    /** null follows the app-wide default fit; a value is this file's explicit choice. */
+    val fit: VideoFit? = null,
     // auto, off, id:<native ID>, or uri:<external subtitle URI>.
     val subtitle: String = "auto",
+    // Same keys as subtitle; "off" unless a secondary subtitle is shown above the primary.
+    val secondarySubtitle: String = "off",
     val externalSubtitles: List<ExternalSubtitle> = emptyList(),
     val subtitleStyles: Map<String, SubtitleStyle> = emptyMap(),
 )
@@ -54,4 +57,37 @@ data class MediaInfo(
     val pixelFormat: String?,
     val source: String,
     val cacheSeconds: Double?,
+    /** Shader actually running; Anime4K becomes FSR above the effective frame-rate limit. */
+    val shader: ShaderPreset? = null,
+    /** Reason text when Anime4K is running as FSR instead. */
+    val shaderFallbackNotice: String? = null,
+    /** Visible video area on screen (OSD size minus margins), for the upscale rows. */
+    val outputWidth: Int? = null,
+    val outputHeight: Int? = null,
+    /** Refresh rate the display runs at, for the stats overlay. */
+    val displayFps: Double? = null,
+    val decoderDropCount: Int? = null,
+    val frameDropCount: Int? = null,
+    val audioCodec: String? = null,
+    /** Hz, as mpv reports it. */
+    val audioSampleRate: Int? = null,
+    val audioChannelCount: Int? = null,
+    /** Audio output driver (`current-ao`). */
+    val audioOutput: String? = null,
+    /** Output sample format; `spdif-*` means the receiver decodes the bitstream. */
+    val audioOutFormat: String? = null,
+    /** Seconds audio is ahead of video (negative: behind). */
+    val avSyncSeconds: Double? = null,
+    /** Bits per second, as mpv reports them. */
+    val videoBitrate: Double? = null,
+    val audioBitrate: Double? = null,
+    /** Bytes per second read from the source. */
+    val cacheSpeed: Double? = null,
+)
+
+/** Pinch zoom and pan of the video; pan is a fraction of the scaled video size. Session-only. */
+data class VideoTransform(
+    val scale: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
 )

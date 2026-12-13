@@ -13,7 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
@@ -88,7 +87,6 @@ fun ControlCapsule(
         modifier = modifier
             .widthIn(max = 600.dp)
             .fillMaxWidth()
-            .shadow(elevation = 12.dp, shape = CapsuleShape)
             .clip(CapsuleShape)
             .background(DalbitTheme.colors.glassCapsule)
             .border(width = 1.dp, color = DalbitTheme.colors.glassBorder, shape = CapsuleShape)
@@ -291,7 +289,10 @@ private fun SeekStep(icon: Painter, contentDescription: String, onClick: () -> U
     }
 }
 
-/** Subtitles toggle; a 4 dp dot under the icon marks the enabled state. */
+/**
+ * Subtitles toggle; a 4 dp dot under the icon marks the enabled state. The icon keeps the shared
+ * 24 dp centre line of every capsule icon and the dot hangs below it, so toggling never shifts.
+ */
 @Composable
 private fun SubtitlesButton(enabled: Boolean, onClick: () -> Unit) {
     Box(
@@ -301,22 +302,21 @@ private fun SubtitlesButton(enabled: Boolean, onClick: () -> Unit) {
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_closed_caption),
-                contentDescription = if (enabled) "자막 끄기" else "자막 켜기",
-                tint = DalbitTheme.colors.onGlassPrimary,
-                modifier = Modifier.size(24.dp),
+        Icon(
+            painter = painterResource(R.drawable.ic_closed_caption),
+            contentDescription = if (enabled) "자막 끄기" else "자막 켜기",
+            tint = DalbitTheme.colors.onGlassPrimary,
+            modifier = Modifier.size(24.dp),
+        )
+        if (enabled) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp)
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(DalbitTheme.colors.onGlassPrimary)
             )
-            // The dot marks "subtitles on"; the empty slot keeps the icon from shifting when off.
-            if (enabled) {
-                Box(Modifier.size(4.dp).clip(CircleShape).background(DalbitTheme.colors.onGlassPrimary))
-            } else {
-                Spacer(Modifier.size(4.dp))
-            }
         }
     }
 }

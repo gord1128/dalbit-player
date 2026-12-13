@@ -14,4 +14,44 @@ class PlayerPreferences(context: Context) {
     var deband: Boolean
         get() = preferences.getBoolean("deband", false)
         set(value) = preferences.edit().putBoolean("deband", value).apply()
+
+    /** Fit for files the user never changed by hand. */
+    var defaultFit: VideoFit
+        get() = VideoFit.entries.firstOrNull { it.name == preferences.getString("default-fit", null) } ?: VideoFit.Fit
+        set(value) = preferences.edit().putString("default-fit", value.name).apply()
+
+    /** False forces FFmpeg software decoding (hwdec=no). */
+    var hardwareDecoding: Boolean
+        get() = preferences.getBoolean("hardware-decoding", true)
+        set(value) = preferences.edit().putBoolean("hardware-decoding", value).apply()
+
+    /** Sends AC-3/E-AC-3/DTS/TrueHD bitstreams to the output device undecoded. */
+    var audioPassthrough: Boolean
+        get() = preferences.getBoolean("audio-passthrough", false)
+        set(value) = preferences.edit().putBoolean("audio-passthrough", value).apply()
+
+    var preferredAudioLanguage: AudioLanguage
+        get() = AudioLanguage.entries.firstOrNull { it.name == preferences.getString("audio-language", null) } ?: AudioLanguage.Auto
+        set(value) = preferences.edit().putString("audio-language", value.name).apply()
+
+    /** mpv sub-scale for text subtitles, 0.5..2.0. */
+    var subtitleScale: Double
+        get() = preferences.getFloat("subtitle-scale", 1f).toDouble().coerceIn(0.5, 2.0)
+        set(value) = preferences.edit().putFloat("subtitle-scale", value.coerceIn(0.5, 2.0).toFloat()).apply()
+
+    var autoPlayNext: Boolean
+        get() = preferences.getBoolean("auto-play-next", false)
+        set(value) = preferences.edit().putBoolean("auto-play-next", value).apply()
+
+    var debugLog: Boolean
+        get() = preferences.getBoolean("debug-log", false)
+        set(value) = preferences.edit().putBoolean("debug-log", value).apply()
+}
+
+/** Preferred audio track language; [mpvValue] is mpv's alang list. */
+enum class AudioLanguage(val label: String, val mpvValue: String) {
+    Auto("파일 기본", ""),
+    Japanese("일본어", "jpn,ja"),
+    Korean("한국어", "kor,ko"),
+    English("영어", "eng,en"),
 }

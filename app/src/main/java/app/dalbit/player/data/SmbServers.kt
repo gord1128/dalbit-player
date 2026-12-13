@@ -26,6 +26,9 @@ data class SmbServer(
     val certSha256: String = "",
 )
 
+/** One folder pinned in the sidebar: [path] is relative to the share ("" is the root), as the browser holds it. */
+data class FolderPin(val serverId: String, val path: String)
+
 class SmbServerStore(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -76,11 +79,46 @@ class SmbServerStore(context: Context) {
     @Synchronized
     fun remove(id: String) {
         write(read().filterNot { it.id == id })
+        // A deleted folder must not leave pinned paths behind that can never open.
+        writePins(pins().filterNot { it.serverId == id })
     }
 
     @Synchronized
     fun setLastPath(id: String, path: String) {
         write(read().map { if (it.id == id) it.copy(lastPath = path) else it })
+    }
+
+    /** Pinned folders in the order they were pinned. */
+    @Synchronized
+    fun pins(): List<FolderPin> {
+        val raw = prefs.getString(PINS_KEY, null) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val serverId = item.optString("server")
+                if (serverId.isEmpty()) return@mapNotNull null
+                FolderPin(serverId, item.optString("path").trim('/'))
+            }
+        } catch (_: JSONException) {
+            emptyList()
+        }
+    }
+
+    @Synchronized
+    fun addPin(serverId: String, path: String) {
+        val pin = FolderPin(serverId, path.trim('/'))
+        val current = pins()
+        if (pin in current) return
+        writePins(current + pin)
+    }
+
+    @Synchronized
+    fun removePin(serverId: String, path: String) {
+        val pin = FolderPin(serverId, path.trim('/'))
+        val current = pins()
+        if (pin !in current) return
+        writePins(current.filterNot { it == pin })
     }
 
     @Synchronized
@@ -112,6 +150,12 @@ class SmbServerStore(context: Context) {
         val array = JSONArray()
         for (server in servers) array.put(server.toJson())
         prefs.edit().putString(SERVERS_KEY, array.toString()).apply()
+    }
+
+    private fun writePins(pins: List<FolderPin>) {
+        val array = JSONArray()
+        for (pin in pins) array.put(JSONObject().put("server", pin.serverId).put("path", pin.path))
+        prefs.edit().putString(PINS_KEY, array.toString()).apply()
     }
 
     private fun SmbServer.normalized(): SmbServer {
@@ -155,6 +199,7 @@ class SmbServerStore(context: Context) {
     private companion object {
         const val PREFS_NAME = "smb-servers"
         const val SERVERS_KEY = "servers"
+        const val PINS_KEY = "pins"
         const val TOKEN_KEY = "stream-token"
         const val TOKEN_BYTES = 16
         const val TOKEN_LENGTH = TOKEN_BYTES * 2

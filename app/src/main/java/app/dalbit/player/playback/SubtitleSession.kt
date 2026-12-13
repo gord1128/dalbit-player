@@ -39,11 +39,18 @@ internal class SubtitleSession(
     private var userOverrode = false
     /** Selection key shown before the last CC toggle turned subtitles off. */
     private var toggledOffKey: String? = null
+    /** Secondary subtitle key hidden by the last CC toggle. */
+    private var toggledSecondaryKey: String? = null
+    /** The remembered secondary was applied (or found impossible) for this media. */
+    private var secondaryRestored = false
 
     private val mutableTracks = MutableStateFlow<List<MediaTrack>>(emptyList())
     private val mutableControls = MutableStateFlow(SubtitleControls())
+    private val mutableSecondary = MutableStateFlow<Long?>(null)
     val tracks: StateFlow<List<MediaTrack>> = mutableTracks.asStateFlow()
     val controls: StateFlow<SubtitleControls> = mutableControls.asStateFlow()
+    /** Track id shown as the secondary subtitle, or null. */
+    val secondary: StateFlow<Long?> = mutableSecondary.asStateFlow()
 
     val rememberedPicked: List<ExternalSubtitle> get() = settings.externalSubtitles
 
@@ -58,8 +65,11 @@ internal class SubtitleSession(
         selectionToApply = settings.subtitle
         userOverrode = false
         toggledOffKey = null
+        toggledSecondaryKey = null
+        secondaryRestored = false
         mutableTracks.value = emptyList()
         mutableControls.value = SubtitleControls()
+        mutableSecondary.value = null
     }
 
     /** Re-reads the track list, e.g. after an audio track change. */
@@ -67,17 +77,52 @@ internal class SubtitleSession(
         mutableTracks.value = controller.tracks()
     }
 
-    /** CC button: hides the shown subtitle, or shows the one hidden last (else the first). False if impossible. */
+    /** CC button: hides the shown subtitles (primary and secondary), or shows what was hidden last (else the first). */
     fun toggle(): Boolean {
         val subs = mutableTracks.value.filter { it.type == "sub" }
-        if (subs.any { it.selected }) {
+        val secondaryId = shownSecondaryId()
+        if (subs.any { it.selected } || secondaryId != null) {
             val key = effectiveKey()
+            val secondaryKey = secondaryId?.let { id -> mutableTracks.value.firstOrNull { it.id == id } }?.let(::keyForTrack)
             if (!select(null)) return false
+            if (secondaryId != null && !selectSecondary(null)) return false
             toggledOffKey = key
+            toggledSecondaryKey = secondaryKey
             return true
         }
-        val target = toggledOffKey?.let(::trackForKey) ?: subs.firstOrNull() ?: return false
-        return select(target.id)
+        val secondaryTarget = toggledSecondaryKey?.let(::trackForKey)?.takeUnless { it.isBitmapSubtitle() }
+        toggledSecondaryKey = null
+        val target = when {
+            toggledOffKey == "off" -> null
+            else -> toggledOffKey?.let(::trackForKey) ?: subs.firstOrNull()
+        }
+        if (target != null && target.id != secondaryTarget?.id && !select(target.id)) return false
+        if (secondaryTarget != null) selectSecondary(secondaryTarget.id)
+        return true
+    }
+
+    /** Shows [id] as the secondary subtitle above the primary, or clears it with null. */
+    fun selectSecondary(id: Long?): Boolean {
+        if (id == null) {
+            if (shownSecondaryId() == null) return true
+            if (!controller.selectSecondarySubtitle(null)) return false
+            mutableSecondary.value = null
+            settings = settings.copy(secondarySubtitle = "off")
+            save()
+            mutableTracks.value = controller.tracks()
+            return true
+        }
+        val track = mutableTracks.value.firstOrNull { it.type == "sub" && it.id == id } ?: return false
+        // mpv renders only text/ASS subtitles as a secondary; bitmap ones (PGS/VobSub/DVB) would show nothing.
+        if (track.isBitmapSubtitle()) return false
+        if (mutableTracks.value.any { it.type == "sub" && it.selected && it.id == id }) return false
+        if (!controller.selectSecondarySubtitle(id)) return false
+        userOverrode = true
+        mutableTracks.value = controller.tracks()
+        mutableSecondary.value = id
+        settings = settings.copy(secondarySubtitle = keyForTrack(track))
+        save()
+        return true
     }
 
     /** Immutable charset lookup for IO workers; [settings] itself is main-thread only. */
@@ -133,11 +178,16 @@ internal class SubtitleSession(
         // "off" and embedded choices do not depend on the external batch (added unselected), so they
         // apply at once and avoid a flash; external choices wait for the batch.
         val applyNow = key != null && (initialReady || key == "off" || key.startsWith("id:"))
-        if (!becamePlayable && !added && !applyNow) return !failed
+        // The secondary is restored only once the primary choice is settled, so it never lands on that track.
+        val secondaryPending = key == null && !userOverrode && !secondaryRestored
+        if (!becamePlayable && !added && !applyNow && !secondaryPending) return !failed
         mutableTracks.value = controller.tracks()
         if (applyNow) {
             if (!userOverrode) applyRemembered(key!!)
             selectionToApply = null
+        }
+        if (selectionToApply == null && !userOverrode && !secondaryRestored) {
+            secondaryRestored = applySecondary(settings.secondarySubtitle)
         }
         rememberNewPicks()
         applyDelay(effectiveKey())
@@ -145,6 +195,8 @@ internal class SubtitleSession(
     }
 
     fun select(id: Long?): Boolean {
+        // The same track cannot be both: it leaves the secondary slot before becoming the primary.
+        if (id != null && shownSecondaryId() == id && !selectSecondary(null)) return false
         if (!controller.selectTrack("sub", id)) return false
         userOverrode = true
         mutableTracks.value = controller.tracks()
@@ -219,8 +271,34 @@ internal class SubtitleSession(
     private fun trackFor(file: SidecarFile): MediaTrack? =
         mutableTracks.value.firstOrNull { it.type == "sub" && it.externalFilename == file.file.absolutePath }
 
+    /** The secondary the engine reports (mpv's main-selection), falling back to the one this session set. */
+    private fun shownSecondaryId(): Long? =
+        mutableTracks.value.firstOrNull { it.type == "sub" && it.secondary }?.id ?: mutableSecondary.value
+
+    /**
+     * Restores a remembered secondary selection once its track exists; true when nothing is left to retry.
+     * An external secondary waits for the batch that adds it (its id changes every load).
+     */
+    private fun applySecondary(key: String): Boolean {
+        if (key == "off" || key == "auto") return true
+        val track = trackForKey(key)
+        if (track == null) return initialReady && (key.startsWith("id:") || externals.isNotEmpty())
+        if (track.type != "sub" || track.isBitmapSubtitle()) return true
+        if (mutableTracks.value.any { it.type == "sub" && it.selected && it.id == track.id }) return true
+        // A refused selection is not retried: mpv will refuse it again.
+        if (!controller.selectSecondarySubtitle(track.id)) return true
+        mutableTracks.value = controller.tracks()
+        mutableSecondary.value = track.id
+        return true
+    }
+
     private fun effectiveKey(): String {
         val track = mutableTracks.value.firstOrNull { it.type == "sub" && it.selected } ?: return "off"
+        return keyForTrack(track)
+    }
+
+    /** Selection key of [track]: its remembered source for external files, else its mpv id. */
+    private fun keyForTrack(track: MediaTrack): String {
         val source = if (track.external) externals[track.externalFilename]?.source else null
         return if (source != null) "uri:$source" else "id:${track.id}"
     }
@@ -263,6 +341,7 @@ internal class SubtitleSession(
         library.update(key, uri.toString(), name) { record ->
             record.copy(settings = record.settings.copy(
                 subtitle = subtitle.subtitle,
+                secondarySubtitle = subtitle.secondarySubtitle,
                 externalSubtitles = subtitle.externalSubtitles,
                 subtitleStyles = subtitle.subtitleStyles,
             ))
@@ -277,4 +356,10 @@ internal fun SubtitleEncoding.charset(): Charset? = when (this) {
     SubtitleEncoding.Auto -> null
     SubtitleEncoding.Utf8 -> Charsets.UTF_8
     SubtitleEncoding.Korean -> SubtitleNormalizer.CP949
+}
+
+/** mpv renders only text/ASS subtitles as a secondary; bitmap codecs would show nothing. */
+internal fun MediaTrack.isBitmapSubtitle(): Boolean = when (codec?.lowercase(Locale.US)) {
+    "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub" -> true
+    else -> false
 }

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.dalbit.player.data.CredentialRepository
+import app.dalbit.player.data.FolderPin
 import app.dalbit.player.data.FolderProtocol
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.data.SmbServerStore
@@ -58,6 +59,10 @@ class NasViewModel(
 ) : ViewModel() {
     private val mutableServers = MutableStateFlow(store.all())
     val servers: StateFlow<List<SmbServer>> = mutableServers.asStateFlow()
+
+    /** Sidebar pins, in the order they were pinned. */
+    private val mutablePins = MutableStateFlow(store.pins())
+    val pins: StateFlow<List<FolderPin>> = mutablePins.asStateFlow()
 
     private val mutableBrowser = MutableStateFlow<NasBrowserState?>(null)
     val browser: StateFlow<NasBrowserState?> = mutableBrowser.asStateFlow()
@@ -167,16 +172,60 @@ class NasViewModel(
         store.remove(id)
         credentials.removePassword(CREDENTIAL_PREFIX + id)
         mutableServers.value = store.all()
+        mutablePins.value = store.pins()
         if (mutableBrowser.value?.server?.id == id) closeBrowser()
     }
 
     fun openServer(id: String) {
         val server = store.find(id) ?: return
+        open(server, server.lastPath)
+    }
+
+    /**
+     * Opens [id] at [path] (relative to the share, "" for the root) instead of its remembered folder.
+     * A path that no longer lists falls back to the root, the same way a server open does.
+     */
+    fun openServerAt(id: String, path: String) {
+        val server = store.find(id) ?: return
+        open(server, path.trim('/'))
+    }
+
+    /** Moves the open browser to an ancestor path (breadcrumb); a failed connection reopens the server there. */
+    fun openPath(path: String) {
+        val state = mutableBrowser.value ?: return
+        if (state.loading) return
+        val target = path.trim('/')
+        if (target == state.path) return
+        if (connection == null) {
+            openServerAt(state.server.id, target)
+        } else {
+            navigate(state.server, target)
+        }
+    }
+
+    /** Pins or unpins the folder the browser is showing (server + relative path). */
+    fun togglePin() {
+        val state = mutableBrowser.value ?: return
+        val pin = FolderPin(state.server.id, state.path)
+        if (pin in mutablePins.value) {
+            store.removePin(pin.serverId, pin.path)
+        } else {
+            store.addPin(pin.serverId, pin.path)
+        }
+        mutablePins.value = store.pins()
+    }
+
+    fun removePin(serverId: String, path: String) {
+        store.removePin(serverId, path)
+        mutablePins.value = store.pins()
+    }
+
+    private fun open(server: SmbServer, requestedPath: String) {
         val token = ++generation
         takeConnection()?.let(::closeLater)
-        mutableBrowser.value = NasBrowserState(server, server.lastPath, emptyList(), loading = true, error = null)
+        mutableBrowser.value = NasBrowserState(server, requestedPath, emptyList(), loading = true, error = null)
         viewModelScope.launch(Dispatchers.IO) {
-            val password = credentials.getPassword(CREDENTIAL_PREFIX + id)
+            val password = credentials.getPassword(CREDENTIAL_PREFIX + server.id)
             if (password == null) {
                 publish(token) { it?.copy(loading = false, error = NO_PASSWORD) }
                 return@launch
@@ -206,7 +255,7 @@ class NasViewModel(
                 closeLater(dataSource)
                 return@launch
             }
-            var path = server.lastPath
+            var path = requestedPath
             var listed = listResult(dataSource, path)
             if (listed.isFailure && path.isNotEmpty()) {
                 path = ""

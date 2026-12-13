@@ -41,6 +41,14 @@ internal class LibMpvPlaybackController(
     override fun selectTrack(type: String, id: Long?): Boolean =
         initialized && native.selectTrack(type, id)
 
+    override fun selectSecondarySubtitle(id: Long?): Boolean =
+        initialized && native.selectSecondarySubtitle(id)
+
+    // Process-wide in the engine, so it works before the first file is loaded.
+    override fun setDebugLog(enabled: Boolean) = native.setDebugLog(enabled)
+
+    override fun debugLog(): String = native.debugLog()
+
     override fun reloadSubtitle(id: Long): Boolean = initialized && native.reloadSubtitle(id)
 
     override fun setOption(name: String, value: String): Boolean =

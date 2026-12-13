@@ -18,19 +18,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,9 +40,12 @@ import app.dalbit.player.R
 import app.dalbit.player.playback.MediaInfo
 import app.dalbit.player.playback.MediaTrack
 import app.dalbit.player.playback.ShaderPreset
+import app.dalbit.player.playback.TrackLabels
 import app.dalbit.player.playback.SubtitleControls
 import app.dalbit.player.playback.SubtitleEncoding
 import app.dalbit.player.playback.VideoFit
+import app.dalbit.player.playback.computeUpscalePlan
+import app.dalbit.player.playback.isBitmapSubtitle
 import app.dalbit.player.ui.theme.DalbitTheme
 import java.util.Locale
 import kotlin.math.abs
@@ -86,6 +87,10 @@ fun VideoTabContent(
     onSelectFit: (VideoFit) -> Unit = {},
     mediaInfo: MediaInfo? = null,
     shaderFallbackNotice: String? = null,
+    hardwareDecoding: Boolean = true,
+    onToggleHardwareDecoding: (Boolean) -> Unit = {},
+    loopFile: Boolean = false,
+    onToggleLoopFile: (Boolean) -> Unit = {},
 ) {
     val speeds = listOf(0.75, 1.0, 1.25, 1.5, 2.0)
     val selectedSpeed = speeds.firstOrNull { abs(it - currentSpeed) < 0.001 } ?: currentSpeed
@@ -146,23 +151,25 @@ fun VideoTabContent(
         }
 
         GroupedSection {
-            GroupRow(
+            GroupSwitchRow(
                 label = "밴딩 제거",
-                onClick = { onToggleDeband(!debandEnabled) },
-                trailing = {
-                    Switch(
-                        checked = debandEnabled,
-                        onCheckedChange = onToggleDeband,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary,
-                            checkedBorderColor = Color.Transparent,
-                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            uncheckedBorderColor = Color.Transparent,
-                        ),
-                    )
-                },
+                supporting = "어두운 그라데이션의 띠를 완화합니다",
+                checked = debandEnabled,
+                onCheckedChange = onToggleDeband,
+            )
+            GroupDivider()
+            GroupSwitchRow(
+                label = "하드웨어 디코딩",
+                supporting = "끄면 CPU로 디코딩합니다. 화면이 깨지는 파일에만 쓰세요",
+                checked = hardwareDecoding,
+                onCheckedChange = onToggleHardwareDecoding,
+            )
+            GroupDivider()
+            GroupSwitchRow(
+                label = "한 편 반복",
+                supporting = "이 영상이 끝나면 처음부터 다시 재생합니다",
+                checked = loopFile,
+                onCheckedChange = onToggleLoopFile,
             )
         }
     }
@@ -183,10 +190,22 @@ fun AudioTabContent(
     onAudioDelayChange: (Double) -> Unit,
     volumePercent: Int,
     onVolumePercentChange: (Int) -> Unit,
+    passthroughEnabled: Boolean = false,
+    onTogglePassthrough: (Boolean) -> Unit = {},
+    /** Reads the engine's audio output format; cheap, polled while this tab is visible. */
+    spdifOutput: () -> Boolean = { false },
     modifier: Modifier = Modifier
 ) {
     val colors = DalbitTheme.colors
     val clampedVolume = volumePercent.coerceIn(100, 200)
+    val currentSpdifOutput by rememberUpdatedState(spdifOutput)
+    var spdif by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            spdif = currentSpdifOutput()
+            delay(1_000)
+        }
+    }
 
     InspectorTabColumn(modifier = modifier) {
         GroupedSection(title = "오디오 트랙") {
@@ -201,6 +220,7 @@ fun AudioTabContent(
                     val isSelected = track.id == selectedTrackId || (selectedTrackId == null && track.selected)
                     GroupRow(
                         label = track.displayTitle(),
+                        supporting = TrackLabels.trackDetail(track),
                         selected = isSelected,
                         onClick = { onSelectTrack(track.id) },
                     )
@@ -209,47 +229,62 @@ fun AudioTabContent(
         }
 
         GroupedSection(title = "재생") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "볼륨",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+            GroupSwitchRow(
+                label = "패스스루",
+                supporting = "동글·리시버로 AC-3/DTS를 그대로 보냅니다. 볼륨 증폭은 꺼집니다",
+                checked = passthroughEnabled,
+                onCheckedChange = onTogglePassthrough,
+            )
+            GroupDivider()
+            if (spdif) {
+                // The engine cannot amplify a bitstream; the slider would do nothing.
+                GroupRow(
+                    label = "볼륨",
+                    supporting = "패스스루 중에는 수신 기기에서 볼륨을 조절하세요",
                 )
-                Spacer(Modifier.width(12.dp))
-                Slider(
-                    value = clampedVolume.toFloat(),
-                    onValueChange = { onVolumePercentChange(it.roundToInt()) },
-                    valueRange = 100f..200f,
-                    modifier = Modifier.weight(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = colors.onGlassPrimary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = colors.scrubberTrack,
-                    ),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "${volumePercent}%",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.widthIn(min = 44.dp),
-                    textAlign = TextAlign.End,
-                    maxLines = 1,
-                )
-                DalbitIconButton(
-                    icon = R.drawable.ic_restart,
-                    contentDescription = "볼륨 초기화",
-                    onClick = { onVolumePercentChange(100) },
-                    tint = MaterialTheme.colorScheme.secondary,
-                    iconSize = 18,
-                    enabled = volumePercent != 100,
-                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "볼륨",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Slider(
+                        value = clampedVolume.toFloat(),
+                        onValueChange = { onVolumePercentChange(it.roundToInt()) },
+                        valueRange = 100f..200f,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = colors.onGlassPrimary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = colors.scrubberTrack,
+                        ),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${volumePercent}%",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.widthIn(min = 44.dp),
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                    )
+                    DalbitIconButton(
+                        icon = R.drawable.ic_restart,
+                        contentDescription = "볼륨 초기화",
+                        onClick = { onVolumePercentChange(100) },
+                        tint = MaterialTheme.colorScheme.secondary,
+                        iconSize = 18,
+                        enabled = volumePercent != 100,
+                    )
+                }
             }
             GroupDivider()
             GroupRow(
@@ -279,6 +314,10 @@ fun SubtitlesTabContent(
     controls: SubtitleControls,
     onSubDelayChange: (Double) -> Unit,
     onSelectEncoding: (SubtitleEncoding) -> Unit,
+    secondarySubId: Long? = null,
+    onSelectSecondary: (Long?) -> Unit = {},
+    subtitleScale: Double = 1.0,
+    onSubtitleScaleChange: (Double) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var encodingExpanded by remember { mutableStateOf(false) }
@@ -291,6 +330,8 @@ fun SubtitlesTabContent(
         SubtitleEncoding.Korean,
         SubtitleEncoding.Utf8,
     )
+    // The primary track cannot also be the secondary; bitmap subtitles cannot be a secondary at all.
+    val secondaryCandidates = subTracks.filter { it.id != selectedSubId }
 
     InspectorTabColumn(modifier = modifier) {
         GroupedSection(title = "자막 트랙") {
@@ -303,8 +344,31 @@ fun SubtitlesTabContent(
                 GroupDivider()
                 GroupRow(
                     label = track.displayTitle(),
+                    supporting = TrackLabels.trackDetail(track),
                     selected = track.id == selectedSubId,
                     onClick = { onSelectSub(track.id) },
+                )
+            }
+        }
+
+        GroupedSection(
+            title = "보조 자막",
+            footer = "보조 자막은 화면 위쪽에 함께 표시합니다.",
+        ) {
+            GroupRow(
+                label = "끄기",
+                selected = secondarySubId == null,
+                onClick = { onSelectSecondary(null) },
+            )
+            secondaryCandidates.forEach { track ->
+                GroupDivider()
+                val bitmap = track.isBitmapSubtitle()
+                GroupRow(
+                    label = track.displayTitle(),
+                    supporting = if (bitmap) "그림 자막은 보조로 표시할 수 없습니다" else TrackLabels.trackDetail(track),
+                    selected = if (bitmap) null else track.id == secondarySubId,
+                    labelColor = if (bitmap) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    onClick = if (bitmap) null else ({ onSelectSecondary(track.id) }),
                 )
             }
         }
@@ -330,6 +394,30 @@ fun SubtitlesTabContent(
                     labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            GroupDivider()
+
+            GroupRow(
+                label = "크기",
+                supporting = "ASS 자막은 자체 크기를 씁니다",
+                trailing = {
+                    RoundStepper(
+                        value = "${(subtitleScale * 100).roundToInt()}%",
+                        onDecrease = { onSubtitleScaleChange(subtitleScale - 0.1) },
+                        onIncrease = { onSubtitleScaleChange(subtitleScale + 0.1) },
+                        decreaseLabel = "자막 크기 10퍼센트 줄이기",
+                        increaseLabel = "자막 크기 10퍼센트 키우기",
+                    )
+                    DalbitIconButton(
+                        icon = R.drawable.ic_restart,
+                        contentDescription = "자막 크기 초기화",
+                        onClick = { onSubtitleScaleChange(1.0) },
+                        tint = MaterialTheme.colorScheme.secondary,
+                        iconSize = 18,
+                        enabled = subtitleScale != 1.0,
+                    )
+                },
+            )
 
             GroupDivider()
 
@@ -384,7 +472,10 @@ fun InfoTabContent(
     displayName: String?,
     mediaInfo: MediaInfo? = null,
     onRefreshMediaInfo: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Shows the same facts as a live panel over the video. */
+    statsOverlayVisible: Boolean = false,
+    onToggleStatsOverlay: (Boolean) -> Unit = {},
 ) {
     // The engine only reports stream facts on request; refresh while this tab is visible and the app is started.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -398,6 +489,21 @@ fun InfoTabContent(
     }
 
     val colors = DalbitTheme.colors
+    // The shader chain only makes sense once both the source and the on-screen video area are known.
+    val upscale = mediaInfo?.let { info ->
+        val preset = info.shader
+        val sourceWidth = info.width
+        val sourceHeight = info.height
+        val outputWidth = info.outputWidth
+        val outputHeight = info.outputHeight
+        if (preset != null && sourceWidth != null && sourceHeight != null &&
+            outputWidth != null && outputHeight != null
+        ) {
+            computeUpscalePlan(preset, sourceWidth, sourceHeight, outputWidth, outputHeight)
+        } else {
+            null
+        }
+    }
     val entries = buildList {
         displayName?.takeIf { it.isNotBlank() }?.let {
             add(InfoEntry(label = "파일", value = it))
@@ -428,12 +534,38 @@ fun InfoTabContent(
         mediaInfo?.pixelFormat?.takeIf { it.isNotBlank() }?.let {
             add(InfoEntry(label = "픽셀 형식", value = it))
         }
+        upscale?.let { plan ->
+            add(
+                InfoEntry(
+                    label = "업스케일",
+                    value = plan.shaderLabel,
+                    supporting = mediaInfo?.shaderFallbackNotice,
+                ),
+            )
+            add(
+                InfoEntry(
+                    label = "업스케일 해상도",
+                    value = plan.resolutionText,
+                    supporting = plan.supportingText,
+                    tabular = plan.showsResolution,
+                ),
+            )
+        }
         mediaInfo?.cacheSeconds?.let {
             add(InfoEntry(label = "캐시", value = String.format(Locale.US, "%.1f초", it), tabular = true))
         }
     }
 
     InspectorTabColumn(modifier = modifier) {
+        GroupedSection {
+            GroupSwitchRow(
+                label = "화면에 통계 표시",
+                supporting = "영상 위에 재생 통계를 띄웁니다",
+                checked = statsOverlayVisible,
+                onCheckedChange = onToggleStatsOverlay,
+            )
+        }
+
         if (mediaInfo?.softwareDecoding == true) {
             Column(
                 modifier = Modifier

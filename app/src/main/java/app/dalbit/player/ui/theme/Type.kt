@@ -69,5 +69,17 @@ val DalbitTypography = Typography(
     ),
 )
 
+/**
+ * Pane and panel titles ("이어서 보기", "설정", 라이선스): 22 sp bold, the size the panes already
+ * use. The M3 slots stop at `titleLarge` (20 sp), so it lives here as a named token instead of
+ * inline `.copy(...)` calls.
+ */
+val PaneTitleStyle: TextStyle = TextStyle(
+    fontWeight = FontWeight.Bold,
+    fontSize = 22.sp,
+    lineHeight = 26.sp,
+    letterSpacing = (-0.2).sp,
+)
+
 /** `labelSmall` with tabular figures, so timecodes and HUD values do not jitter as digits change. */
 val TimecodeStyle: TextStyle = DalbitTypography.labelSmall.copy(fontFeatureSettings = "tnum")

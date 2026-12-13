@@ -21,6 +21,7 @@ class PlaybackLibraryTest {
     fun `media settings survive a round trip through a new instance`() {
         val settings = MediaSettings(
             subtitle = "uri:content://s/1",
+            secondarySubtitle = "uri:content://s/2",
             externalSubtitles = listOf(ExternalSubtitle("content://s/1", "a.srt")),
             subtitleStyles = mapOf(
                 "uri:content://s/1" to SubtitleStyle(delay = 1.5, encoding = SubtitleEncoding.Korean),

@@ -11,6 +11,7 @@ extern "C" {
 #include <cstdio>
 #include <cstring>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -42,6 +43,12 @@ int64_t active_entry_id = -1;
 std::atomic<double> demuxer_cache_time{-1.0};
 std::atomic<bool> paused_for_cache{false};
 std::atomic<bool> seeking{false};
+// In-app debug log: mpv messages kept in memory only, never written to logcat in release builds.
+// The flag survives engine recreation; Kotlin redacts URLs before the text leaves the app.
+std::atomic<bool> debug_log_enabled{false};
+std::mutex debug_log_mutex;
+std::deque<std::string> debug_log_lines;
+constexpr size_t kDebugLogMaxLines = 1000;
 #ifndef NDEBUG
 // Samples drop counters every few timeline polls; reset per file.
 unsigned stats_poll_count = 0;
@@ -62,6 +69,24 @@ void log_startup_probe(const char* event) {
         static_cast<unsigned long long>(boot_time_ns()), event);
 #else
     (void)event;
+#endif
+}
+
+void append_debug_log(const char* prefix, const char* level, const char* text) {
+    if (!debug_log_enabled) return;
+    std::string line = std::string("[") + (prefix ? prefix : "") + "] " + (level ? level : "") + ": " + (text ? text : "");
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+    std::lock_guard<std::mutex> lock(debug_log_mutex);
+    debug_log_lines.push_back(std::move(line));
+    if (debug_log_lines.size() > kDebugLogMaxLines) debug_log_lines.pop_front();
+}
+
+/** Release builds ask mpv for messages only while the in-app log is on. */
+void request_log_level(mpv_handle* handle) {
+#ifndef NDEBUG
+    mpv_request_log_messages(handle, "v");
+#else
+    mpv_request_log_messages(handle, debug_log_enabled ? "info" : "no");
 #endif
 }
 
@@ -154,24 +179,26 @@ void log_event(const mpv_event* event) {
         case MPV_EVENT_AUDIO_RECONFIG:
             log_startup_probe("event=audio-reconfig");
             break;
-        case MPV_EVENT_END_FILE:
+        case MPV_EVENT_END_FILE: {
             log_startup_probe("event=end-file");
+            const auto* end = static_cast<mpv_event_end_file*>(event->data);
+            if (end->reason == MPV_END_FILE_REASON_ERROR)
+                append_debug_log("dalbit", "error", (std::string("end-file: ") + mpv_error_string(end->error)).c_str());
 #ifndef NDEBUG
-            {
-                const auto* end = static_cast<mpv_event_end_file*>(event->data);
-                __android_log_print(ANDROID_LOG_INFO, "DalbitMpv", "event=end-file reason=%d error=%d", end->reason, end->error);
-            }
+            __android_log_print(ANDROID_LOG_INFO, "DalbitMpv", "event=end-file reason=%d error=%d", end->reason, end->error);
 #endif
             break;
-#ifndef NDEBUG
+        }
         case MPV_EVENT_LOG_MESSAGE: {
             const auto* message = static_cast<mpv_event_log_message*>(event->data);
+            append_debug_log(message->prefix, message->level, message->text);
+#ifndef NDEBUG
             if (message->text && std::strstr(message->text, "underrun"))
                 log_startup_probe("event=audio-underrun");
             __android_log_print(ANDROID_LOG_INFO, "DalbitMpv", "%s: %s", message->prefix, message->text);
+#endif
             break;
         }
-#endif
         default:
             break;
     }
@@ -310,7 +337,8 @@ Java_app_dalbit_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject)
     }
     mpv_set_option_string(mpv, "audio-buffer", "0.2");
     // The mpv instance is reused across files; track choices and per-file values must not leak into a file that has no watch-later data.
-    mpv_set_option_string(mpv, "reset-on-next-file", "sid,aid,volume,audio-delay");
+    mpv_set_option_string(mpv, "reset-on-next-file",
+        "sid,secondary-sid,aid,volume,audio-delay,video-zoom,video-pan-x,video-pan-y");
     // Text subtitles sit low; HomeScreen lifts every subtitle above the controls with sub-pos.
     mpv_set_option_string(mpv, "sub-margin-y", "20");
     if (!surface_size.empty() &&
@@ -318,10 +346,8 @@ Java_app_dalbit_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject)
         destroy(env);
         return JNI_FALSE;
     }
-#ifndef NDEBUG
-    // Release builds keep quiet: log messages can carry stream URLs with tokens.
-    mpv_request_log_messages(mpv, "v");
-#endif
+    // Release builds keep quiet unless the user turns on the in-app log: messages can carry stream URLs with tokens.
+    request_log_level(mpv);
     if (attached_surface != nullptr) {
         int64_t wid = reinterpret_cast<intptr_t>(attached_surface);
         if (mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid) < 0) {
@@ -643,6 +669,10 @@ bool flag_member(const mpv_node& node, const char* key) {
     const auto* value = member(node, key);
     return value && value->format == MPV_FORMAT_FLAG && value->u.flag;
 }
+int64_t int_member(const mpv_node& node, const char* key) {
+    const auto* value = member(node, key);
+    return value && value->format == MPV_FORMAT_INT64 ? value->u.int64 : 0;
+}
 std::string json_string(const char* value) {
     std::string result = "\"";
     constexpr char hex[] = "0123456789abcdef";
@@ -699,6 +729,14 @@ bool external_track(const std::string& type, int64_t id) {
 bool allowed_option(const std::string& name, const std::string& value) {
     if (name == "mute" || name == "keepaspect" || name == "deband") return value == "yes" || value == "no";
     if (name == "loop-file") return value == "inf" || value == "no";
+    // Copy-back keeps frames in mpv's pipeline so shaders still apply; "no" is FFmpeg software decoding.
+    if (name == "hwdec") return value == "mediacodec-copy" || value == "no";
+    if (name == "audio-spdif") return value.empty() || value == "ac3,eac3,dts,dts-hd,truehd";
+    // Preferred audio language list such as "jpn,ja" or empty for the file's default.
+    if (name == "alang") {
+        if (value.size() > 32) return false;
+        return std::all_of(value.begin(), value.end(), [](char c) { return (c >= 'a' && c <= 'z') || c == ','; });
+    }
     if (name == "glsl-shaders" || name == "video-aspect-override") return true;
     // Luma upscaler: mpv's default and its higher-quality built-ins, compared against shader upscalers.
     if (name == "scale")
@@ -718,6 +756,9 @@ bool allowed_option(const std::string& name, const std::string& value) {
     else if (name == "sub-delay") { minimum = -600; maximum = 600; }
     else if (name == "audio-delay") { minimum = -10; maximum = 10; }
     else if (name == "audio-buffer") { minimum = 0.05; maximum = 2.0; }
+    // Pinch zoom: log2 scale 0..2 (1x..4x); pan in video-size units.
+    else if (name == "video-zoom") { minimum = 0; maximum = 2; }
+    else if (name == "video-pan-x" || name == "video-pan-y") { minimum = -1; maximum = 1; }
     else return false;
     // Decimal ASCII only, independent of the process locale; mpv parses the same syntax.
     if (value.empty() || value.size() > 32) return false;
@@ -740,7 +781,17 @@ bool allowed_property(const std::string& name) {
     return name == "speed" || name == "volume" || name == "audio-delay" ||
         name == "hwdec-current" || name == "video-format" || name == "width" ||
         name == "height" || name == "container-fps" || name == "estimated-vf-fps" ||
-        name == "video-params/pixelformat" || name == "demuxer-cache-duration";
+        name == "video-params/pixelformat" || name == "demuxer-cache-duration" ||
+        // OSD size and margins describe the visible video area after aspect fitting.
+        name == "osd-dimensions/w" || name == "osd-dimensions/h" ||
+        name == "osd-dimensions/ml" || name == "osd-dimensions/mr" ||
+        name == "osd-dimensions/mt" || name == "osd-dimensions/mb" ||
+        // Playback statistics overlay and passthrough state.
+        name == "frame-drop-count" || name == "decoder-frame-drop-count" ||
+        name == "video-bitrate" || name == "audio-bitrate" || name == "cache-speed" ||
+        name == "display-fps" || name == "audio-codec-name" ||
+        name == "audio-params/samplerate" || name == "audio-params/channel-count" ||
+        name == "audio-out-params/format" || name == "current-ao" || name == "avsync";
 }
 }
 
@@ -765,7 +816,13 @@ Java_app_dalbit_player_playback_NativeMpv_nativeTracks(JNIEnv* env, jobject) {
         json += "{\"id\":" + std::to_string(id->u.int64) + ",\"type\":" + json_string(type.c_str()) +
             ",\"title\":" + json_string(string_member(track, "title")) +
             ",\"language\":" + json_string(string_member(track, "lang")) +
+            ",\"codec\":" + json_string(string_member(track, "codec")) +
+            ",\"channels\":" + std::to_string(int_member(track, "demux-channel-count")) +
             ",\"selected\":" + (flag_member(track, "selected") ? "true" : "false") +
+            // main-selection is 1 for the secondary subtitle and absent when not selected.
+            ",\"secondary\":" + (int_member(track, "main-selection") == 1 ? "true" : "false") +
+            ",\"default\":" + (flag_member(track, "default") ? "true" : "false") +
+            ",\"forced\":" + (flag_member(track, "forced") ? "true" : "false") +
             ",\"external\":" + (flag_member(track, "external") ? "true" : "false") +
             ",\"externalFilename\":" + json_string(string_member(track, "external-filename")) + "}";
     }
@@ -892,4 +949,41 @@ Java_app_dalbit_player_playback_NativeMpv_nativeSetOption(JNIEnv* env, jobject, 
     env->ReleaseStringUTFChars(setting, setting_value);
     if (!allowed_option(name, value)) return JNI_FALSE;
     return mpv_set_property_string(mpv, name.c_str(), value.c_str()) >= 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_dalbit_player_playback_NativeMpv_nativeSelectSecondarySubtitle(JNIEnv*, jobject, jlong id) {
+    std::lock_guard<std::mutex> lock(mpv_mutex);
+    if (!initialized()) return JNI_FALSE;
+    if (id == -1) return mpv_set_property_string(mpv, "secondary-sid", "no") >= 0 ? JNI_TRUE : JNI_FALSE;
+    if (id < 0 || !has_track("sub", id)) return JNI_FALSE;
+    int64_t selected = id;
+    return mpv_set_property(mpv, "secondary-sid", MPV_FORMAT_INT64, &selected) >= 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_dalbit_player_playback_NativeMpv_nativeSetDebugLog(JNIEnv*, jobject, jboolean enabled) {
+    std::lock_guard<std::mutex> lock(mpv_mutex);
+    debug_log_enabled = enabled == JNI_TRUE;
+    if (!debug_log_enabled) {
+        std::lock_guard<std::mutex> log_lock(debug_log_mutex);
+        debug_log_lines.clear();
+    }
+    if (initialized()) request_log_level(mpv);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_dalbit_player_playback_NativeMpv_nativeDebugLog(JNIEnv* env, jobject) {
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lock(debug_log_mutex);
+        for (const auto& line : debug_log_lines) {
+            text += line;
+            text += '\n';
+        }
+    }
+    jbyteArray result = env->NewByteArray(static_cast<jsize>(text.size()));
+    if (result != nullptr)
+        env->SetByteArrayRegion(result, 0, static_cast<jsize>(text.size()), reinterpret_cast<const jbyte*>(text.data()));
+    return result;
 }

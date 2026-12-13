@@ -103,8 +103,11 @@ class PlaybackLibrary(context: Context) {
         value.subtitleStyles.forEach { (key, style) ->
             styles.put(key, JSONObject().put("delay", style.delay).put("encoding", style.encoding.name))
         }
-        return JSONObject().put("fit", value.fit.name)
-            .put("subtitle", value.subtitle).put("external", subtitles).put("styles", styles)
+        return JSONObject()
+            .put("subtitle", value.subtitle).put("secondarySubtitle", value.secondarySubtitle)
+            .put("external", subtitles).put("styles", styles)
+            // Absent means "follow the app-wide default"; only an explicit choice is stored.
+            .apply { value.fit?.let { put("fit", it.name) } }
     }
     private fun decodeSettings(value: JSONObject): MediaSettings {
         val external = value.optJSONArray("external") ?: JSONArray()
@@ -122,8 +125,11 @@ class PlaybackLibrary(context: Context) {
             )
         } }
         return MediaSettings(
-            fit = runCatching { VideoFit.valueOf(value.optString("fit")) }.getOrDefault(VideoFit.Fit),
-            subtitle = value.optString("subtitle", "auto").ifBlank { "auto" }, externalSubtitles = subtitles,
+            // A stored "Fit" was the old implicit default and cannot be told apart from an explicit one.
+            fit = runCatching { VideoFit.valueOf(value.optString("fit")) }.getOrNull()?.takeIf { it != VideoFit.Fit },
+            subtitle = value.optString("subtitle", "auto").ifBlank { "auto" },
+            secondarySubtitle = value.optString("secondarySubtitle", "off").ifBlank { "off" },
+            externalSubtitles = subtitles,
             subtitleStyles = styles,
         )
     }

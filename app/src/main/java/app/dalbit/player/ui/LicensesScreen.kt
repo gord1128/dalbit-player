@@ -36,12 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.dalbit.player.R
 import app.dalbit.player.ui.components.DalbitIconButton
 import app.dalbit.player.ui.components.GroupDivider
@@ -50,6 +48,7 @@ import app.dalbit.player.ui.components.GroupedSection
 import app.dalbit.player.ui.components.ListDivider
 import app.dalbit.player.ui.components.SectionHeader
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.PaneTitleStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -217,7 +216,7 @@ private fun LicensesList(
             Text(
                 text = "오픈소스 라이선스",
                 color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+                style = PaneTitleStyle,
                 modifier = Modifier.weight(1f),
             )
             DalbitIconButton(

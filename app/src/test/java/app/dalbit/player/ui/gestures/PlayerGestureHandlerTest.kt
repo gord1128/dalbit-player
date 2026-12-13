@@ -88,4 +88,55 @@ class PlayerGestureHandlerTest {
         val seekDelta = calculateSeekDeltaSeconds(100f, 1000f, 90.0)
         assertEquals(9.0, seekDelta, 0.001)
     }
+
+    @Test
+    fun testPinchScaleFollowsSpanAndSnapsBelowTheDeadZone() {
+        assertEquals(2f, calculatePinchScale(1f, 100f, 200f), 0.0001f)
+        assertEquals(1f, calculatePinchScale(1f, 100f, 102f), 0.0001f)
+        assertEquals(4f, calculatePinchScale(1f, 100f, 1000f), 0.0001f)
+        assertEquals(1.5f, calculatePinchScale(1.5f, 200f, 200f), 0.0001f)
+    }
+
+    @Test
+    fun testAnchoredPanKeepsThePointUnderTheFingers() {
+        // 1.0x -> 2.0x over a 1280 px wide video: a finger 320 px right of the centre moves the
+        // video left by 320*(1/2560 - 1/1280).
+        assertEquals(-0.125f, anchoredPan(0f, 320f, 1f, 2f, 1280f), 0.0001f)
+    }
+
+    @Test
+    fun testPanIsClampedSoNoGapOpensAtTheEdge() {
+        assertEquals(0.125f, maxPan(2560f, 1920f), 0.0001f)
+        assertEquals(0.125f, clampPan(0.4f, 2560f, 1920f), 0.0001f)
+        assertEquals(0f, maxPan(800f, 1920f), 0.0001f)
+        assertEquals(0f, clampPan(-0.3f, 800f, 1920f), 0.0001f)
+    }
+
+    @Test
+    fun testZoomLabelKeepsOneDecimal() {
+        assertEquals("1.6×", formatZoomLabel(1.6f))
+        assertEquals("1.0×", formatZoomLabel(1f))
+    }
+
+    @Test
+    fun testStatsShortcutsLeavePlainInspectorKeyAlone() {
+        var stats = 0
+        var inspector = 0
+        assertTrue(
+            handleKeyEvent(
+                Key.D,
+                onToggleStats = { stats++ },
+                ctrlPressed = true,
+                altPressed = true,
+                shiftPressed = true,
+            )
+        )
+        assertEquals(1, stats)
+        assertTrue(handleKeyEvent(Key.I, onToggleStats = { stats++ }, shiftPressed = true))
+        assertEquals(2, stats)
+        assertTrue(handleKeyEvent(Key.I, onToggleInspector = { inspector++ }))
+        assertEquals(1, inspector)
+        assertTrue(handleKeyEvent(Key.I, onToggleInspector = { inspector++ }, shiftPressed = true))
+        assertEquals(1, inspector)
+    }
 }

@@ -14,7 +14,7 @@ colors:
   surface-high: "#2A2A2F"
   surface-highest: "#3A3A40"
   on-surface-variant: "#A2A2A8"
-  text-tertiary: "#7C7C82"
+  text-tertiary: "#89898F"
   list-divider: "#222225"
   outline-variant: "#2A2A2E"
   inverse-surface: "#E4E4E7"

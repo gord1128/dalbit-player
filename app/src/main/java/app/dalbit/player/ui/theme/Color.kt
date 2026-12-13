@@ -88,7 +88,8 @@ val DarkDalbitExtendedColors = DalbitExtendedColors(
     onGlassSecondary = Color(0xFFC9C9CE),
     onGlassDisabled = Color(0x5CFFFFFF),
     listDivider = Color(0xFF222225),
-    textTertiary = Color(0xFF7C7C82),
+    // Smallest neutral that clears WCAG AA 4.5:1 on surfaceContainer (#232327): 4.50:1.
+    textTertiary = Color(0xFF89898F),
     warningContainer = Color(0x1AFFB4AB),
     onWarningContainer = Color(0xFFFFB4AB),
 )

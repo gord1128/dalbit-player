@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
@@ -16,15 +17,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dalbit.player.R
+import app.dalbit.player.playback.VideoTransform
 import app.dalbit.player.ui.theme.DalbitTheme
 import app.dalbit.player.ui.theme.TimecodeStyle
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -55,6 +60,40 @@ fun calculateSeekDeltaSeconds(dragDeltaX: Float, totalWidth: Float, windowFactor
     return (dragDeltaX / totalWidth).toDouble() * windowFactor
 }
 
+/** Zoom that keeps the fingers' span ratio; below 1.05× it snaps back to no zoom. */
+fun calculatePinchScale(startScale: Float, startSpan: Float, span: Float, min: Float = 1f, max: Float = 4f): Float {
+    if (startSpan <= 0f || span <= 0f || !startScale.isFinite()) return startScale
+    val raw = startScale * (span / startSpan)
+    return if (raw < 1.05f) min else raw.coerceIn(min, max)
+}
+
+/**
+ * Pan that keeps the video point under the fingers in place while the scale goes from
+ * [startScale] to [scale]. [anchor] is the pinch centroid in px from the screen center; pan and
+ * [baseSize] are fractions of, and pixels at zoom 1.0 in, that axis of the video.
+ */
+fun anchoredPan(startPan: Float, anchor: Float, startScale: Float, scale: Float, baseSize: Float): Float {
+    if (baseSize <= 0f || startScale <= 0f || scale <= 0f) return startPan
+    return startPan + anchor * (1f / (scale * baseSize) - 1f / (startScale * baseSize))
+}
+
+/** Largest pan that still keeps the scaled video covering the screen along one axis. */
+fun maxPan(videoSize: Float, screenSize: Float): Float =
+    if (videoSize <= screenSize || videoSize <= 0f) 0f else (videoSize - screenSize) / (2f * videoSize)
+
+fun clampPan(pan: Float, videoSize: Float, screenSize: Float): Float {
+    val limit = maxPan(videoSize, screenSize)
+    return pan.coerceIn(-limit, limit)
+}
+
+/** HUD chip text, e.g. `1.6×`. */
+fun formatZoomLabel(scale: Float): String = String.format(Locale.US, "%.1f×", scale)
+
+/** Netflix's Ctrl+Alt+Shift+D, or Shift+I as a one-hand alternative; plain I still opens the inspector. */
+fun isStatsChord(key: Key, ctrlPressed: Boolean, altPressed: Boolean, shiftPressed: Boolean): Boolean =
+    key == Key.D && ctrlPressed && altPressed && shiftPressed ||
+        key == Key.I && shiftPressed && !ctrlPressed && !altPressed
+
 fun handleKeyEvent(
     key: Key,
     onTogglePlayback: () -> Unit = {},
@@ -64,7 +103,16 @@ fun handleKeyEvent(
     onToggleInspector: () -> Unit = {},
     onToggleSubtitles: () -> Unit = {},
     onClosePanels: () -> Unit = {},
+    /** Shows or hides the video statistics overlay. */
+    onToggleStats: () -> Unit = {},
+    ctrlPressed: Boolean = false,
+    altPressed: Boolean = false,
+    shiftPressed: Boolean = false,
 ): Boolean {
+    if (isStatsChord(key, ctrlPressed, altPressed, shiftPressed)) {
+        onToggleStats()
+        return true
+    }
     return when (key) {
         Key.Spacebar -> {
             onTogglePlayback()
@@ -117,7 +165,12 @@ fun handleKeyEvent(
 enum class HudType { NONE, BRIGHTNESS, VOLUME, SEEK }
 
 /** Which gesture a drag turned into once it passed the touch slop. */
-private enum class DragAxis { NONE, VERTICAL, HORIZONTAL }
+private enum class DragAxis { NONE, VERTICAL, HORIZONTAL, PAN }
+
+/** Gesture rate limit for mpv option writes; the last value of every gesture is always sent. */
+private const val TRANSFORM_PUSH_INTERVAL_MS = 33L
+private const val THREE_FINGER_TAP_MS = 300L
+private const val TAP_SUPPRESS_MS = 400L
 
 @Composable
 fun PlayerGestureOverlay(
@@ -131,6 +184,13 @@ fun PlayerGestureOverlay(
     /** Read when a volume drag starts, so the drag never jumps from a stale value. */
     currentVolume: () -> Float,
     modifier: Modifier = Modifier,
+    /** Pinch zoom and pan already applied to the video (1.0 = no zoom). */
+    videoTransform: VideoTransform = VideoTransform(),
+    /** On-screen video rect (px) at zoom 1.0; null keeps the pinch centered and the pan pinned. */
+    videoArea: () -> Pair<Int, Int>? = { null },
+    onVideoTransform: (scale: Float, panX: Float, panY: Float) -> Unit = { _, _, _ -> },
+    onResetVideoTransform: () -> Unit = {},
+    onThreeFingerTap: () -> Unit = {},
     content: @Composable BoxScope.() -> Unit = {}
 ) {
     var activeHud by remember { mutableStateOf(HudType.NONE) }
@@ -140,6 +200,10 @@ fun PlayerGestureOverlay(
     var hudHeld by remember { mutableStateOf(false) }
     // Brightness or volume shown on the HUD, updated in whole-percent steps.
     var hudLevel by remember { mutableFloatStateOf(0f) }
+    // Live pinch scale for the HUD chip; null when no pinch is in progress.
+    var pinchHudScale by remember { mutableStateOf<Float?>(null) }
+    // A three-finger tap must not also toggle the controls through the tap detector.
+    var tapSuppressedUntil by remember { mutableLongStateOf(0L) }
 
     // The pointer loops below outlive recompositions; they must call the latest callbacks
     // (e.g. seeks computed from the current position) and read the latest levels.
@@ -150,6 +214,11 @@ fun PlayerGestureOverlay(
     val latestVolumeChange by rememberUpdatedState(onVolumeChange)
     val latestBrightness by rememberUpdatedState(currentBrightness)
     val latestVolume by rememberUpdatedState(currentVolume)
+    val latestTransform by rememberUpdatedState(videoTransform)
+    val latestVideoArea by rememberUpdatedState(videoArea)
+    val latestTransformChange by rememberUpdatedState(onVideoTransform)
+    val latestResetTransform by rememberUpdatedState(onResetVideoTransform)
+    val latestThreeFingerTap by rememberUpdatedState(onThreeFingerTap)
 
     LaunchedEffect(activeHud, hudDismissJob, hudHeld) {
         if (activeHud != HudType.NONE && !hudHeld) {
@@ -167,7 +236,9 @@ fun PlayerGestureOverlay(
                 .fillMaxSize()
                 .pointerInput(totalWidth, totalHeight) {
                     detectTapGestures(
-                        onTap = { latestTap() },
+                        onTap = {
+                            if (System.nanoTime() / 1_000_000L >= tapSuppressedUntil) latestTap()
+                        },
                         onDoubleTap = { offset ->
                             val zone = classifyGestureZone(offset.x, totalWidth)
                             when (zone) {
@@ -195,34 +266,204 @@ fun PlayerGestureOverlay(
 
                     awaitPointerEventScope {
                         // The finger that started the gesture; a second finger never takes over.
-                        var pointer: PointerId? = null
-                        var startZone = GestureZone.CENTER
+                        var single: PointerId? = null
+                        var singleZone = GestureZone.CENTER
                         var axis: DragAxis? = null
                         var downPosition = Offset.Zero
                         var seekDelta = 0.0
                         var level = 0f
+                        var startLevel = 0f
                         var reportedPercent = -1
+
+                        // Pan state while one finger drags the zoomed video (kept locally so the
+                        // throttle never drops accumulated movement).
+                        var panScale = 1f
+                        var panNow = Offset.Zero
+                        var panBaseWidth = 0f
+                        var panBaseHeight = 0f
+
+                        // One multi-touch gesture: from the first extra finger down to all fingers up.
+                        var multiStartPositions: MutableMap<PointerId, Offset>? = null
+                        var multiStartedAt = 0L
+                        var multiTravel = 0f
+                        var threeFingers = false
+
+                        var pinching = false
+                        var pinchStartSpan = 0f
+                        var pinchStartScale = 1f
+                        var pinchStartPan = Offset.Zero
+                        var pinchBaseWidth = 0f
+                        var pinchBaseHeight = 0f
+                        var pinchScaleNow = 1f
+                        var pinchPanNow = Offset.Zero
+                        var lastPushAt = 0L
+
+                        fun now() = System.nanoTime() / 1_000_000L
+
+                        fun endPinch() {
+                            if (!pinching) return
+                            pinching = false
+                            latestTransformChange(pinchScaleNow, pinchPanNow.x, pinchPanNow.y)
+                            pinchHudScale = null
+                        }
+
+                        fun pushPinch(scale: Float, pan: Offset, force: Boolean) {
+                            pinchScaleNow = scale
+                            pinchPanNow = pan
+                            val stamp = now()
+                            if (!force && stamp - lastPushAt < TRANSFORM_PUSH_INTERVAL_MS) return
+                            lastPushAt = stamp
+                            // The HUD follows the same 30 Hz rhythm, so the chip does not thrash composition.
+                            pinchHudScale = scale
+                            latestTransformChange(scale, pan.x, pan.y)
+                        }
+
+                        /** A second finger cancels the one-finger drag without keeping its change. */
+                        fun cancelSingle() {
+                            if (axis == DragAxis.VERTICAL) {
+                                if (singleZone == GestureZone.RIGHT) latestVolumeChange(startLevel)
+                                else latestBrightnessChange(startLevel)
+                            }
+                            single = null
+                            axis = null
+                            seekDelta = 0.0
+                            hudHeld = false
+                            activeHud = HudType.NONE
+                        }
+
+                        fun startMulti(pressed: List<PointerInputChange>) {
+                            // A pan already applied must not jump back when the pinch takes over.
+                            val panning = axis == DragAxis.PAN
+                            if (panning) latestTransformChange(panScale, panNow.x, panNow.y)
+                            cancelSingle()
+                            multiStartPositions = pressed.associate { it.id to it.position }.toMutableMap()
+                            multiStartedAt = now()
+                            multiTravel = 0f
+                            threeFingers = pressed.size >= 3
+                            if (threeFingers) tapSuppressedUntil = multiStartedAt + TAP_SUPPRESS_MS
+                            if (pressed.size == 2) {
+                                val transform = latestTransform
+                                val area = latestVideoArea()
+                                pinchStartScale = if (panning) panScale else transform.scale
+                                pinchStartPan = if (panning) panNow else Offset(transform.panX, transform.panY)
+                                pinchStartSpan = (pressed[1].position - pressed[0].position).getDistance()
+                                pinchBaseWidth = (area?.first ?: 0).toFloat()
+                                pinchBaseHeight = (area?.second ?: 0).toFloat()
+                                pinching = pinchStartSpan > 0f
+                                lastPushAt = 0L
+                                pinchScaleNow = pinchStartScale
+                                pinchPanNow = pinchStartPan
+                            }
+                        }
+
+                        fun updatePinch(pressed: List<PointerInputChange>) {
+                            val span = (pressed[1].position - pressed[0].position).getDistance()
+                            val anchor = (pressed[0].position + pressed[1].position) / 2f -
+                                Offset(totalWidth / 2f, totalHeight / 2f)
+                            val scale = calculatePinchScale(pinchStartScale, pinchStartSpan, span)
+                            val pan = if (scale <= 1f || pinchBaseWidth <= 0f || pinchBaseHeight <= 0f) {
+                                Offset.Zero
+                            } else {
+                                Offset(
+                                    clampPan(
+                                        anchoredPan(pinchStartPan.x, anchor.x, pinchStartScale, scale, pinchBaseWidth),
+                                        scale * pinchBaseWidth,
+                                        totalWidth,
+                                    ),
+                                    clampPan(
+                                        anchoredPan(pinchStartPan.y, anchor.y, pinchStartScale, scale, pinchBaseHeight),
+                                        scale * pinchBaseHeight,
+                                        totalHeight,
+                                    ),
+                                )
+                            }
+                            pushPinch(scale, pan, force = false)
+                        }
 
                         // A restarted pointer loop (size change mid-drag) must not leave the HUD pinned.
                         try { while (true) {
                             val event = awaitPointerEvent()
-                            val tracked = pointer
-                            if (tracked == null) {
-                                val down = event.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
-                                pointer = down.id
-                                startZone = classifyGestureZone(down.position.x, totalWidth)
-                                downPosition = down.position
+                            val pressed = event.changes.filter { it.pressed }
+
+                            val starts = multiStartPositions
+                            if (starts != null) {
+                                event.changes.forEach { change ->
+                                    val start = starts[change.id]
+                                    if (start == null) {
+                                        // A finger that joined after the gesture began still counts for the tap test.
+                                        if (change.pressed && !change.previousPressed) {
+                                            starts[change.id] = change.position
+                                        }
+                                        return@forEach
+                                    }
+                                    multiTravel = maxOf(multiTravel, (change.position - start).getDistance())
+                                }
+                            }
+
+                            if (pressed.isEmpty()) {
+                                if (pinching) endPinch()
+                                if (axis == DragAxis.PAN) latestTransformChange(panScale, panNow.x, panNow.y)
+                                if (axis == DragAxis.HORIZONTAL && seekDelta != 0.0) latestSeekRelative(seekDelta)
+                                if (starts != null && threeFingers &&
+                                    now() - multiStartedAt <= THREE_FINGER_TAP_MS &&
+                                    multiTravel <= touchSlop * 2
+                                ) {
+                                    latestThreeFingerTap()
+                                }
+                                multiStartPositions = null
+                                threeFingers = false
+                                single = null
                                 axis = null
-                                seekDelta = 0.0
+                                hudHeld = false
                                 continue
                             }
 
-                            val change = event.changes.firstOrNull { it.id == tracked }
-                            if (change == null || !change.pressed) {
-                                if (axis == DragAxis.HORIZONTAL && seekDelta != 0.0) latestSeekRelative(seekDelta)
-                                hudHeld = false
-                                pointer = null
-                                axis = null
+                            if (starts != null) {
+                                if (pressed.size >= 3 && !threeFingers) {
+                                    threeFingers = true
+                                    tapSuppressedUntil = now() + TAP_SUPPRESS_MS
+                                }
+                                if (pinching) {
+                                    if (pressed.size >= 2) {
+                                        updatePinch(pressed)
+                                    } else {
+                                        // One finger stayed down: keep panning the zoomed crop with it.
+                                        endPinch()
+                                        multiStartPositions = null
+                                        threeFingers = false
+                                        single = pressed[0].id
+                                        singleZone = GestureZone.CENTER
+                                        downPosition = pressed[0].position
+                                        axis = DragAxis.PAN
+                                        panScale = pinchScaleNow
+                                        panNow = pinchPanNow
+                                        panBaseWidth = pinchBaseWidth
+                                        panBaseHeight = pinchBaseHeight
+                                        lastPushAt = 0L
+                                    }
+                                }
+                                continue
+                            }
+
+                            if (pressed.size >= 2) {
+                                startMulti(pressed)
+                                continue
+                            }
+
+                            val change = pressed[0]
+                            if (single == null) {
+                                if (!change.previousPressed) {
+                                    single = change.id
+                                    singleZone = classifyGestureZone(change.position.x, totalWidth)
+                                    downPosition = change.position
+                                    axis = null
+                                    seekDelta = 0.0
+                                    hudHeld = false
+                                }
+                                continue
+                            }
+                            if (change.id != single) {
+                                single = null
                                 continue
                             }
 
@@ -230,23 +471,41 @@ fun PlayerGestureOverlay(
                             if (axis == null) {
                                 val traveled = change.position - downPosition
                                 if (traveled.getDistance() < touchSlop) continue
-                                val picked = when (startZone) {
-                                    GestureZone.CENTER ->
-                                        if (abs(traveled.x) > abs(traveled.y)) DragAxis.HORIZONTAL else DragAxis.NONE
+                                val zoomed = latestTransform.scale > 1.01f
+                                val picked = when (singleZone) {
+                                    GestureZone.CENTER -> when {
+                                        // While zoomed, a centre drag moves the crop instead of seeking.
+                                        zoomed -> DragAxis.PAN
+                                        abs(traveled.x) > abs(traveled.y) -> DragAxis.HORIZONTAL
+                                        else -> DragAxis.NONE
+                                    }
                                     else ->
                                         if (abs(traveled.y) > abs(traveled.x)) DragAxis.VERTICAL else DragAxis.NONE
                                 }
                                 axis = picked
-                                if (picked == DragAxis.VERTICAL) {
-                                    level = if (startZone == GestureZone.RIGHT) {
-                                        latestVolume().coerceIn(0.0f, 1.0f)
-                                    } else {
-                                        latestBrightness().coerceIn(0.01f, 1.0f)
+                                when (picked) {
+                                    DragAxis.VERTICAL -> {
+                                        startLevel = if (singleZone == GestureZone.RIGHT) {
+                                            latestVolume().coerceIn(0.0f, 1.0f)
+                                        } else {
+                                            latestBrightness().coerceIn(0.01f, 1.0f)
+                                        }
+                                        level = startLevel
+                                        reportedPercent = (level * 100).toInt()
+                                        hudLevel = level
+                                        activeHud = if (singleZone == GestureZone.RIGHT) HudType.VOLUME else HudType.BRIGHTNESS
+                                        hudHeld = true
                                     }
-                                    reportedPercent = (level * 100).toInt()
-                                    hudLevel = level
-                                    activeHud = if (startZone == GestureZone.RIGHT) HudType.VOLUME else HudType.BRIGHTNESS
-                                    hudHeld = true
+                                    DragAxis.PAN -> {
+                                        val transform = latestTransform
+                                        val area = latestVideoArea()
+                                        panScale = transform.scale
+                                        panNow = Offset(transform.panX, transform.panY)
+                                        panBaseWidth = (area?.first ?: 0).toFloat()
+                                        panBaseHeight = (area?.second ?: 0).toFloat()
+                                        lastPushAt = 0L
+                                    }
+                                    DragAxis.HORIZONTAL, DragAxis.NONE -> Unit
                                 }
                                 change.consume()
                                 continue
@@ -255,7 +514,7 @@ fun PlayerGestureOverlay(
                             val delta = change.position - change.previousPosition
                             when (axis) {
                                 DragAxis.VERTICAL -> {
-                                    val volume = startZone == GestureZone.RIGHT
+                                    val volume = singleZone == GestureZone.RIGHT
                                     level = if (volume) {
                                         (level + calculateVolumeDelta(delta.y, totalHeight)).coerceIn(0.0f, 1.0f)
                                     } else {
@@ -277,10 +536,25 @@ fun PlayerGestureOverlay(
                                     activeHud = HudType.SEEK
                                     hudHeld = true
                                 }
+                                DragAxis.PAN -> {
+                                    val width = panScale * panBaseWidth
+                                    val height = panScale * panBaseHeight
+                                    if (width > 0f && height > 0f) {
+                                        panNow = Offset(
+                                            clampPan(panNow.x + delta.x / width, width, totalWidth),
+                                            clampPan(panNow.y + delta.y / height, height, totalHeight),
+                                        )
+                                        val stamp = now()
+                                        if (stamp - lastPushAt >= TRANSFORM_PUSH_INTERVAL_MS) {
+                                            lastPushAt = stamp
+                                            latestTransformChange(panScale, panNow.x, panNow.y)
+                                        }
+                                    }
+                                }
                                 DragAxis.NONE, null -> Unit
                             }
                             change.consume()
-                        } } finally { hudHeld = false }
+                        } } finally { hudHeld = false; pinchHudScale = null }
                     }
                 }
         ) {
@@ -298,7 +572,7 @@ fun PlayerGestureOverlay(
             ) {
                 Row(
                     modifier = Modifier
-                        .width(260.dp)
+                        .widthIn(min = 140.dp)
                         .height(44.dp)
                         .clip(RoundedCornerShape(22.dp))
                         .background(DalbitTheme.colors.glassChip)
@@ -312,24 +586,12 @@ fun PlayerGestureOverlay(
                         HudType.BRIGHTNESS -> {
                             HudIcon(R.drawable.ic_brightness, "밝기")
                             HudGauge(fraction = hudLevel)
-                            Text(
-                                text = "${(hudLevel * 100).toInt()}%",
-                                color = DalbitTheme.colors.onGlassPrimary,
-                                style = valueStyle,
-                                modifier = Modifier.weight(1f),
-                                textAlign = TextAlign.End,
-                            )
+                            HudPercent(hudLevel, valueStyle)
                         }
                         HudType.VOLUME -> {
                             HudIcon(R.drawable.ic_volume_up, "볼륨")
                             HudGauge(fraction = hudLevel)
-                            Text(
-                                text = "${(hudLevel * 100).toInt()}%",
-                                color = DalbitTheme.colors.onGlassPrimary,
-                                style = valueStyle,
-                                modifier = Modifier.weight(1f),
-                                textAlign = TextAlign.End,
-                            )
+                            HudPercent(hudLevel, valueStyle)
                         }
                         HudType.SEEK -> {
                             HudIcon(
@@ -346,6 +608,25 @@ fun PlayerGestureOverlay(
                     }
                 }
             }
+
+            // Zoom feedback: the live scale while pinching, a tap-to-reset chip while zoomed in.
+            val liveScale = pinchHudScale
+            val zoomed = videoTransform.scale > 1.01f
+            AnimatedVisibility(
+                visible = liveScale != null || (zoomed && activeHud == HudType.NONE),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = 32.dp)
+            ) {
+                if (liveScale != null) {
+                    ZoomChip(text = formatZoomLabel(liveScale))
+                } else {
+                    ZoomChip(text = "원래대로", onClick = { latestResetTransform() })
+                }
+            }
         }
     }
 }
@@ -359,6 +640,41 @@ private fun HudIcon(@androidx.annotation.DrawableRes icon: Int, contentDescripti
         tint = DalbitTheme.colors.onGlassPrimary,
         modifier = Modifier.size(20.dp)
     )
+}
+
+/** Fixed-width level so the HUD hugs its content instead of spanning the screen. */
+@Composable
+private fun HudPercent(level: Float, style: androidx.compose.ui.text.TextStyle) {
+    Text(
+        text = "${(level * 100).toInt()}%",
+        color = DalbitTheme.colors.onGlassPrimary,
+        style = style,
+        modifier = Modifier.width(44.dp),
+        textAlign = TextAlign.End,
+    )
+}
+
+/** Small glass chip: pinch scale, or the "원래대로" reset while the video stays zoomed. */
+@Composable
+private fun ZoomChip(text: String, onClick: (() -> Unit)? = null) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .clip(shape)
+            .background(DalbitTheme.colors.glassChip)
+            .border(1.dp, DalbitTheme.colors.glassBorder, shape)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            color = DalbitTheme.colors.onGlassPrimary,
+            style = TimecodeStyle.copy(fontSize = 12.sp),
+            maxLines = 1,
+        )
+    }
 }
 
 /**

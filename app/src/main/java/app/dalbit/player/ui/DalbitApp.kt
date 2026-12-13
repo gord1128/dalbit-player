@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import app.dalbit.player.playback.PlayerViewModel
+import app.dalbit.player.ui.library.PlayerSettingsState
 import app.dalbit.player.ui.theme.DalbitTheme
 import app.dalbit.player.update.UpdateViewModel
 
@@ -36,12 +37,20 @@ fun DalbitApp(
     val shader by viewModel.shader.collectAsState()
     val shaderFallbackNotice by viewModel.shaderFallbackNotice.collectAsState()
     val deband by viewModel.deband.collectAsState()
+    val hardwareDecoding by viewModel.hardwareDecoding.collectAsState()
+    val audioPassthrough by viewModel.audioPassthrough.collectAsState()
+    val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
+    val defaultFit by viewModel.defaultFit.collectAsState()
+    val autoPlayNext by viewModel.autoPlayNext.collectAsState()
+    val debugLog by viewModel.debugLog.collectAsState()
+    val loopFile by viewModel.loopFile.collectAsState()
     val state by viewModel.state.collectAsState()
     val timeline by viewModel.timeline.collectAsState()
     val controlError by viewModel.controlError.collectAsState()
     val tracks by viewModel.tracks.collectAsState()
     val subtitleFolderAccess by viewModel.subtitleFolderAccess.collectAsState()
     val subtitleControls by viewModel.subtitleControls.collectAsState()
+    val subtitleScale by viewModel.subtitleScale.collectAsState()
     val options by viewModel.options.collectAsState()
     val mediaInfo by viewModel.mediaInfo.collectAsState()
     val recent by viewModel.recent.collectAsState()
@@ -49,6 +58,7 @@ fun DalbitApp(
     val touchLocked by viewModel.touchLocked.collectAsState()
     val skipPrompt by viewModel.skipPrompt.collectAsState()
     val nasServers by nasViewModel.servers.collectAsState()
+    val nasPins by nasViewModel.pins.collectAsState()
     val nasBrowser by nasViewModel.browser.collectAsState()
     val nasSaving by nasViewModel.saving.collectAsState()
     val nasSaveVersion by nasViewModel.saveVersion.collectAsState()
@@ -57,6 +67,9 @@ fun DalbitApp(
     val thumbnailCacheBytes by viewModel.thumbnailCacheBytes.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
     val updateConfirmation by updateViewModel.installConfirmation.collectAsState()
+    val videoTransform by viewModel.videoTransform.collectAsState()
+    val statsOverlayVisible by viewModel.statsOverlayVisible.collectAsState()
+    val autoNextCountdown by viewModel.autoNextCountdown.collectAsState()
     val context = LocalContext.current
     // The system install confirmation starts from the foreground UI, never from the receiver.
     LaunchedEffect(updateConfirmation) {
@@ -88,6 +101,11 @@ fun DalbitApp(
                 onNasRemoveServer = nasViewModel::removeServer,
                 onNasOpenFolder = nasViewModel::openFolder,
                 onNasGoUp = nasViewModel::goUp,
+                onNasOpenPath = nasViewModel::openPath,
+                onNasTogglePin = nasViewModel::togglePin,
+                onNasOpenPin = nasViewModel::openServerAt,
+                onNasRemovePin = nasViewModel::removePin,
+                nasPins = nasPins,
                 onNasClose = nasViewModel::closeBrowser,
                 onNasOpenVideo = { uri, name -> viewModel.openMedia(uri, name, persistentAccess = true) },
                 nasSaving = nasSaving,
@@ -130,6 +148,9 @@ fun DalbitApp(
                 subtitleControls = subtitleControls,
                 onSubDelayChange = viewModel::setSubtitleDelay,
                 onSelectEncoding = viewModel::setSubtitleEncoding,
+                onSelectSecondarySubTrack = viewModel::selectSecondarySubtitle,
+                subtitleScale = subtitleScale,
+                onSubtitleScaleChange = viewModel::setSubtitleScale,
                 hasPrevious = episodes.previous != null,
                 hasNext = episodes.next != null,
                 onPrevious = viewModel::playPrevious,
@@ -150,6 +171,40 @@ fun DalbitApp(
                 onOpenInstallPermission = { runCatching { context.startActivity(updateViewModel.installPermissionIntent()) } },
                 onCancelUpdateInstall = updateViewModel::cancelInstall,
                 onSelectFit = viewModel::setFit,
+                playerSettings = PlayerSettingsState(
+                    shader = shader,
+                    deband = deband,
+                    defaultFit = defaultFit,
+                    hardwareDecoding = hardwareDecoding,
+                    audioPassthrough = audioPassthrough,
+                    preferredAudioLanguage = preferredAudioLanguage,
+                    subtitleScale = subtitleScale,
+                    autoPlayNext = autoPlayNext,
+                    debugLog = debugLog,
+                    loopFile = loopFile,
+                    logText = viewModel::debugLogText,
+                    onSelectShader = viewModel::selectShader,
+                    onToggleDeband = viewModel::setDeband,
+                    onSelectDefaultFit = viewModel::setDefaultFit,
+                    onToggleHardwareDecoding = viewModel::setHardwareDecoding,
+                    onToggleAudioPassthrough = viewModel::setAudioPassthrough,
+                    onSelectAudioLanguage = viewModel::setPreferredAudioLanguage,
+                    onSubtitleScaleChange = viewModel::setSubtitleScale,
+                    onToggleAutoPlayNext = viewModel::setAutoPlayNext,
+                    onToggleDebugLog = viewModel::setDebugLog,
+                    onClearLog = viewModel::clearDebugLog,
+                    onToggleLoopFile = viewModel::setLoopFile,
+                ),
+                spdifOutput = viewModel::isSpdifOutput,
+                videoTransform = videoTransform,
+                videoArea = viewModel::videoAreaSize,
+                onVideoTransform = viewModel::setVideoTransform,
+                onResetVideoTransform = viewModel::resetVideoTransform,
+                statsOverlayVisible = statsOverlayVisible,
+                onToggleStatsOverlay = viewModel::setStatsOverlayVisible,
+                autoNextCountdown = autoNextCountdown,
+                onPlayNextNow = viewModel::playNextNow,
+                onCancelAutoNext = viewModel::cancelAutoNext,
             )
         }
     }
