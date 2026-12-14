@@ -2,6 +2,8 @@ package app.dalbit.player.ui
 
 import app.dalbit.player.playback.ShaderPreset
 import app.dalbit.player.ui.components.InspectorTab
+import app.dalbit.player.ui.components.formatMediaLocation
+import app.dalbit.player.ui.components.speedLabel
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,5 +28,33 @@ class QuickInspectorDrawerTest {
         val onSelect = { preset: ShaderPreset -> selectedPreset = preset }
         onSelect(ShaderPreset.FSR)
         assertEquals(ShaderPreset.FSR, selectedPreset)
+    }
+
+    @Test
+    fun speedLabelsAlwaysCarryTheMultiplier() {
+        assertEquals("0.75×", speedLabel(0.75))
+        assertEquals("1.0×", speedLabel(1.0))
+        assertEquals("1.25×", speedLabel(1.25))
+        assertEquals("1.5×", speedLabel(1.5))
+        assertEquals("2.0×", speedLabel(2.0))
+    }
+
+    @Test
+    fun mediaLocationPrefersTheRegisteredServerName() {
+        assertEquals(
+            "명건 나스 · storage/video",
+            formatMediaLocation("smb://100.88.200.128/storage/video/S01E02.mkv", null) { host ->
+                if (host == "100.88.200.128") "명건 나스" else null
+            },
+        )
+    }
+
+    @Test
+    fun mediaLocationFallsBackToHostAndLocalDevice() {
+        assertEquals(
+            "100.88.200.128 · storage",
+            formatMediaLocation("smb://100.88.200.128/storage/a.mkv", null),
+        )
+        assertEquals("이 기기", formatMediaLocation("file:///sdcard/a.mkv", null))
     }
 }

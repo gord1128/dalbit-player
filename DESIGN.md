@@ -3,9 +3,14 @@ version: alpha
 name: "달빛 (Dalbit)"
 description: "Pure Cinema Darkroom & Daylight Liquid Glass — 라이브러리·설정에서 시스템/다크/라이트를 지원하며 영상 재생 화면은 어둡게 유지하는 태블릿 미디어 플레이어"
 colors:
-  primary: "#EFE3C8"
-  on-primary: "#121215"
-  primary-container: "#26262B"
+  primary: "#8EA0E6"
+  on-primary: "#0C0C0E"
+  primary-container: "#222845"
+  on-primary-container: "#E4E8FA"
+  primary-action: "#4B60C7"
+  on-primary-action: "#F4F5FA"
+  video-progress: "#EFE3C8"
+  segmented-track: "#101014"
   tertiary: "#EFE3C8"
   background: "#0C0C0E"
   on-background: "#F4F4F6"
@@ -25,7 +30,7 @@ colors:
   glass-capsule: "rgba(21, 21, 24, 0.85)"
   glass-fill: "rgba(255, 255, 255, 0.14)"
   glass-fill-subtle: "rgba(255, 255, 255, 0.10)"
-  glass-fill-active: "rgba(239, 227, 200, 0.12)"
+  glass-fill-active: "rgba(142, 160, 230, 0.12)"
   on-glass-primary: "#FFFFFF"
   on-glass-secondary: "#C9C9CE"
 typography:
@@ -112,8 +117,8 @@ spacing:
   pane-h: "40px"
 components:
   button-primary:
-    backgroundColor: "{colors.inverse-surface}"
-    textColor: "{colors.inverse-on-surface}"
+    backgroundColor: "{colors.primary-action}"
+    textColor: "{colors.on-primary-action}"
     typography: "{typography.label-large}"
     rounded: "{rounded.pill}"
     padding: "0 20px"
@@ -146,7 +151,7 @@ components:
     size: "48px"
   segmented-item-active:
     backgroundColor: "{colors.primary-container}"
-    textColor: "{colors.primary}"
+    textColor: "{colors.on-primary-container}"
     typography: "{typography.label-large}"
     rounded: "{rounded.sm}"
     height: "40px"
@@ -198,27 +203,28 @@ components:
 
 **Creative North Star: "Pure Cinema Darkroom + Liquid Glass"**
 
-달빛은 밤에 불을 끈 방에서 Android 태블릿으로 영상과 애니메이션을 볼 때 크롬이 시야를 빼앗지 않도록 설계한 무채색 다크룸 + 실제 GPU Liquid Glass(`io.github.kyant0:backdrop`) 디자인 시스템이다. 전체 화면 바탕과 사이드바, 조작 패널에서 인위적인 남색/보라빛 틴트와 가짜 입체 베벨을 제거해 화면 위 영상과 썸네일만 색을 갖게 한다.
+달빛은 밤에 불을 끈 방에서 Android 태블릿으로 영상과 애니메이션을 볼 때 크롬이 시야를 빼앗지 않도록 설계한 무채색 다크룸 + 실제 GPU Liquid Glass(`io.github.kyant0:backdrop`) 디자인 시스템이다. 바탕·사이드바·카드는 무채색으로 두고, 색은 브랜드 로고 "Phase Drift"의 두 축만 쓴다: 누르고 고르는 조작은 **Phase Indigo**, 영상을 어디까지 봤는지는 **Moonlight Ivory**.
 
 macOS Finder와 IINA의 촘촘한 구조 위에 라이브러리 사이드바·필터·세그먼트는 뒤쪽 앰비언트 아트워크를 실제로 굴절·블러 처리하는 Liquid Glass 레이어로 띄우고, 영상 재생 화면 위에서는 `SurfaceView` 제약에 맞춘 반투명 단색 캡슐로 대비를 확보한다.
 
 **Key Characteristics:**
 - 순수 무채색 뉴트럴 스케일(`#0C0C0E` → `#131316` → `#1A1A1E`)과 GPU Liquid Glass 굴절만으로 깊이를 만들고 드롭 섀도우나 가짜 3D 베벨을 쓰지 않는다.
-- 달빛 강조색(`primary`, `#EFE3C8`)은 진행 바, 활성 토글, 선택된 상태 표시에만 제한적으로 사용한다.
-- 주 버튼은 순백 대신 눈부심을 줄인 밝은 회색 알약(`#F2F2F4`)을 사용한다.
+- 인디고(`primary` `#8EA0E6`, `primary-action` `#4B60C7`)는 스위치·세그먼트 선택·사이드바 선택·체크·텍스트 액션·주 버튼에, 아이보리(`video-progress` `#EFE3C8`)는 영상·썸네일 위 진행 표시와 CC 활성 점에만 쓴다.
+- 주 버튼은 순백 대신 중간 밝기의 인디고 알약(`#4B60C7` 위 `#F4F5FA`)을 써서 밤에 눈부시지 않으면서 브랜드를 드러낸다.
 - 라이브러리 계층에서는 `rememberLayerBackdrop`으로 앰비언트 레이어만 캡처해 재귀 없이 `drawBackdrop` 블러·굴절을 적용하고, mpv `SurfaceView` 위에는 반투명 단색 조작 판을 쓴다.
 
 ## Colors
 
-전체 UI 크롬은 채도 없는 중립 회색 스케일을 따르며, 따뜻한 달빛 아이보리(`#EFE3C8`)와 오류 확인용 연분홍 톤만 예외로 둔다.
+전체 UI 크롬은 채도 없는 중립 회색 스케일을 따르며, 브랜드 두 축(인디고·아이보리)과 오류 확인용 연분홍 톤만 예외로 둔다. 런처 아이콘 "Phase Drift"(인디고 `#4258C2` → `#6B80DC` → `#8EA0E6` → 아이보리 `#EFE2C0`)에서 그대로 가져왔다.
 
 ### Primary
-- **Moonlight Ivory** (`primary`, `#EFE3C8`): 선택된 드로어 항목 텍스트/아이콘, 세그먼트·탭 선택 텍스트, 목록 선택 체크 표시, 썸네일 진행 바, 폴더 목록의 진행 중 시간 표시에만 사용한다.
-- **Charcoal Ink** (`on-primary`, `#121215`): 선택된 스위치 썸 등에서 높은 대비를 확보하는 어두운 글자/아이콘 색이다.
-- **Muted Graphite** (`primary-container`, `#26262B`): 세그먼트와 필터 칩의 선택 알약 배경에 쓰는 무채색 톤이다.
-- **Moonlight Accent** (`tertiary`, `#EFE3C8`): `primary`와 통일한 보조 강조 슬롯이다.
+- **Phase Indigo** (`primary`, 다크 `#8EA0E6` / 라이트 `#4258C2`): 선택된 드로어 항목 아이콘·글자, 체크 표시, 텍스트 액션(비우기·확인), 진행 중 시간 표시, 포커스 링. 모든 표면 위 대비 `>= 4.5:1`.
+- **Phase Indigo Action** (`primary-action` / `on-primary-action`, 다크 `#4B60C7`·`#F4F5FA` / 라이트 `#4258C2`·`#FFFFFF`): 주 버튼 채움과 스위치 켬 트랙·썸.
+- **Indigo Container** (`primary-container` / `on-primary-container`, 다크 `#222845`·`#E4E8FA` / 라이트 `#E8ECFA`·`#1D2A6B`): 세그먼트 선택 칩, 서랍 현재 행.
+- **Moonlight Ivory** (`video-progress`, 두 테마 `#EFE3C8`): 영상 스크러버 진행 구간, 홈·카드·배너 진행 바, CC 활성 점. 흰 종이 위 글자나 넓은 면 채움에는 쓰지 않는다.
+- **Segmented Track** (`segmented-track`, 다크 `#101014` / 라이트 `#E6E6EE`): 카드(`#1A1A1E`) 안에서 세그먼트 트랙이 보이도록 한 단계 깊은 홈.
 - **테마 모드 (`AppThemeMode`):** 설정 → 화면 → 테마에서 **시스템(기본값) / 다크 / 라이트**를 선택할 수 있으며, 라이브러리·폴더 탐색·설정에만 적용되고 영상 재생 화면(`Loading` / `Ready` / `Ended`) 및 조작 판은 항상 다크로 고정된다.
-- **Daylight Palette (라이트 모드):** 바탕 `#F4F4F7`, 사이드바 `#FAFAFC`(Liquid Glass 틴트), 카드 `#FFFFFF`, 트랙 `#E6E6EC`, 강조 `Deep Moonlight Bronze` (`#7A5D24`, 흰 배경 대비 `>= 4.5:1`), 본문 `#141417`, 보조 텍스트 `#55555F`/`#666672`.
+- **Daylight Palette (라이트 모드):** 바탕 `#F4F4F7`, 사이드바 `#FAFAFC`(Liquid Glass 틴트), 카드 `#FFFFFF`, 트랙 `#E6E6EE`, 강조 `Brand Indigo` (`#4258C2`, 흰 배경 대비 `6.2:1`), 본문 `#141417`, 보조 텍스트 `#55555F`/`#666672`.
 
 ### Neutral
 - **Theater Black** (`background`, `#0C0C0E`): 홈과 탐색 화면 전체의 기본 바탕색이다.
@@ -228,13 +234,13 @@ macOS Finder와 IINA의 촘촘한 구조 위에 라이브러리 사이드바·�
 - **Pure Abyss** (`surface-lowest`, `#08080A`): 가장 깊은 바탕(예: 썸네일 빈 프레임 배경)에 쓴다.
 - **Soft Alabaster** (`on-background`) / **Muted Ash** (`on-surface-variant`) / **Subtle Pewter** (`text-tertiary`): 본문 제목(`#F4F4F6`), 부가 설명(`#A8A8B2`), 캡션·열 머리글(`#8E8E98`, `>= 4.5:1`) 3단계 위계다.
 - **Hairline Divider** (`list-divider`, `outline-variant`): 목록 행 사이(`#1D1D22`)와 그룹 행 내부(`#242429`)를 나누는 1px 선이다.
-- **Soft Fog Pill** (`inverse-surface` / `inverse-on-surface`): 어두운 방에서 순백(`#FFFFFF`)의 눈부심을 피하면서도 주된 행동을 분명히 드러내는 주 버튼 색(`#F2F2F4`)이다.
+- **Soft Fog** (`inverse-surface` / `inverse-on-surface`): 스낵바 등 반전 표면에만 쓴다. 주 버튼은 `primary-action`을 쓴다.
 - **Alert Coral** (`error` / `on-error`): 삭제 확인 버튼과 인증서 경고·오류 메시지에만 제한한다.
 - **Theater Translucent Chrome** (`glass-capsule`, `glass-fill`, `glass-fill-subtle`, `glass-fill-active`, `on-glass-primary`, `on-glass-secondary`): 재생 화면 위 조작 판, 건너뛰기 캡슐, 보조 알약 버튼, 영상 위 흰색 타임코드에 사용한다.
 
 ### Named Rules
-**The Selection-Only Accent Rule.** 강조색(`primary`)은 오직 선택 상태와 현재 위치 표시에만 쓰며, 재생 버튼·일반 아이콘·링크·테두리·장식 배지에 사용하지 않는다.
-**The No-Glare White Rule.** 어두운 방 시청 환경에서 순백 주 버튼은 눈이 부시므로 주 버튼 배경은 밝은 회색(`inverse-surface`)으로 낮추고, 순백(`on-glass-primary`)은 영상 위 얇은 글리프·탐색 막대·고대비 오버레이 텍스트에만 사용한다.
+**The Two-Axis Brand Rule.** 인디고는 사용자가 누르고·켜고·고르는 크롬(선택, 스위치, 주 버튼, 텍스트 액션, 포커스)에만, 아이보리는 시청 진행 표시에만 쓴다. 바탕·카드·사이드바에 남색 틴트를 깔지 않고, 재생 조작 판의 재생·탐색 버튼은 무채색으로 둔다. 영상 위에서 인디고를 쓰지 않는다(불투명 서랍 안은 예외).
+**The No-Glare Rule.** 어두운 방에서 순백 면은 눈이 부시므로 주 버튼은 중간 밝기 인디고(`primary-action`)로 채우고, 순백(`on-glass-primary`)은 영상 위 얇은 글리프·고대비 오버레이 텍스트에만 사용한다.
 
 ## Typography
 
@@ -297,7 +303,7 @@ macOS Finder와 IINA의 촘촘한 구조 위에 라이브러리 사이드바·�
 모든 화면은 `DalbitControls.kt`의 제한된 컴포넌트 문법만 조합해 일관성을 유지한다.
 
 ### Buttons
-- **Primary (`PrimaryPillButton`):** `inverse-surface` 배경, `inverse-on-surface` 텍스트, 완전한 알약 형태, 최소 높이 `48dp`. 한 화면이나 대화 상자의 가장 중요한 행동 하나에만 쓴다.
+- **Primary (`PrimaryPillButton`):** `primary-action` 배경, `on-primary-action` 텍스트, 완전한 알약 형태, 최소 높이 `48dp`. 한 화면이나 대화 상자의 가장 중요한 행동 하나에만 쓴다.
 - **Secondary (`SecondaryPillButton`):** `glass-fill` 반투명 배경, `on-glass-primary` 텍스트, 완전한 알약 형태.
 - **Danger (`DangerPillButton`):** `error` 배경, `on-error` 텍스트, 삭제 확인 대화 상자 전용이다.
 - **Overlay (`OverlayPillButton`):** `glass-capsule` 배경 + `1dp` 밝은 테두리(`rgba(255, 255, 255, 0.28)`), 잠금 해제처럼 영상 위에 떠 있는 버튼 전용이다.
@@ -305,19 +311,21 @@ macOS Finder와 IINA의 촘촘한 구조 위에 라이브러리 사이드바·�
 - **Icon (`DalbitIconButton`):** 배경 없는 `48dp` 원형 터치 영역 안에 `24dp` 벡터 아이콘을 배치하며 한국어 `contentDescription`을 필수로 둔다.
 
 ### Segmented Choice & Grouping
-- **Segmented Choice (`SegmentedChoice`):** `surface-elevated` 트랙(`10dp` 반경) 위에 선택된 항목만 `primary-container` 배경 + `primary` 글자(`8dp` 반경)로 채워 어두운 방 눈부심을 막고 드로어 선택 문법과 통일한다. 항목 터치 영역은 최소 `48dp`다.
-- **Grouped Section & Group Row (`GroupedSection`, `GroupRow`, `GroupDivider`):** `surface-elevated` 둥근 컨테이너(`12dp`) 안에 최소 높이 `52dp` 행을 넣고 왼쪽 시작 여백 `16dp`를 둔 `1dp` 선(`outline-variant`)으로 나눈다. 오른쪽에는 값 텍스트, 커스텀 컨트롤, 또는 선택 시 `primary` 체크 아이콘을 둔다(화살표 `>` 없음). 여러 값 중 하나를 고르는 행만 `selected`를 넘겨 라디오 시맨틱을 쓰고, 동작 행은 버튼 시맨틱을 쓴다.
+- **Segmented Choice (`SegmentedChoice`):** `segmented-track` 트랙(`10dp` 반경) 위에 선택된 항목만 `primary-container` 배경 + `on-primary-container` 글자(라이트: 흰 칩 + `primary` 글자)로 채워 한눈에 선택 상태가 보이게 한다. 항목 터치 영역은 최소 `48dp`. 정렬처럼 선택지가 하나뿐이면 내용 폭 토글 칩으로 줄인다.
+- **Switch (`GroupSwitchRow`):** 켬 = `primary-action` 트랙 + `on-primary-action` 썸, 끔은 Material 기본.
+- **Grouped Section & Group Row (`GroupedSection`, `GroupRow`, `GroupDivider`):** `surface-elevated` 둥근 컨테이너(`12dp`) 안에 최소 높이 `52dp` 행을 넣고 왼쪽 시작 여백 `16dp`를 둔 `1dp` 선(`outline-variant`)으로 나눈다. 오른쪽에는 값 텍스트, 커스텀 컨트롤, 또는 선택 시 `primary` 체크 아이콘을 둔다. 다른 화면이나 외부 링크로 이동하는 행에만 `16dp` `text-tertiary` 꺾쇠(`showChevron`)를 둔다. 여러 값 중 하나를 고르는 행만 `selected`를 넘겨 라디오 시맨틱을 쓰고, 동작 행은 버튼 시맨틱을 쓴다.
 
 ### Navigation Drawer
-- **Style:** Liquid Glass 굴절을 입힌 `surface-sidebar`(`216dp` 폭 / 축소 시 `60dp` 레일), `48dp` 이상 터치 행. 선택된 항목만 은은한 흰색 반투명 채움(`rgba(255,255,255,0.09)`)과 밝은 제목/달빛 아이콘을 쓰고, 비선택 항목은 `on-surface-variant`를 쓴다.
+- **Style:** Liquid Glass 굴절을 입힌 `surface-sidebar`(`216dp` 폭 / 축소 시 `60dp` 레일), `48dp` 이상 터치 행. 선택된 항목만 옅은 인디고 채움(`sidebarSelectionFill`, 다크 `#6B80DC` 16% / 라이트 `#4258C2` 11%)과 `primary` 아이콘·글자를 쓰고, 비선택 항목은 `on-surface-variant`를 쓴다. 앰비언트 썸네일 블러는 이어서 보기 화면에만 깐다.
 
 ### Control Capsule & Precision Scrubber
 - **Floating Control Capsule:** `600dp` 너비의 `glass-capsule` 패널에 2행 구조(1행: 자막·화면맞춤 / 이전·10초·재생·10초·다음 / 잠금·재생 설정, 2행: 경과 시간 — 트랙 — 남은 시간)를 담는다.
-- **Precision Scrubber:** 흰색 진행 막대와 버퍼·전체 트랙·챕터 눈금만 배치하고 강조색을 쓰지 않는다.
+- **Precision Scrubber:** 둥근 트랙 위 진행 구간은 `video-progress`(아이보리), 휴지 시 `10dp`·끄는 중 `14dp` 원형 썸, 버퍼·챕터 눈금은 흰색 반투명. 홈 카드의 진행 바와 같은 색 문법이다.
+- **Top bar:** 1행 작품명, 2행 회차·시즌(시리즈가 아니면 위치). 원시 파일명·확장자·슬래시 경로는 재생 설정 → 정보 탭에만 둔다.
 
 ### Dialogs & Inputs
 - **Dialogs:** `80%` 어두운 스크림 위에 `surface-sidebar` 기반 `16dp` 둥근 창을 띄우고 키보드 표시 시 `imePadding()`으로 스크롤을 보장한다.
-- **Inputs:** Material 3 filled 스타일 입력 칸(종류 선택은 드롭다운 메뉴 유지)과 `RoundStepper`(36dp 원형 `−`/`+` 버튼이 담긴 `48dp` 터치 영역)만 사용한다.
+- **Inputs:** Material 3 filled 스타일 입력 칸(예시 플레이스홀더, 선택 항목은 `(선택)` 표기), 두 가지 중 하나를 고르는 종류 선택은 `SegmentedChoice`, 그리고 `RoundStepper`(36dp 원형 `−`/`+` 버튼이 담긴 `48dp` 터치 영역)만 사용한다.
 
 ## Do's and Don'ts
 
@@ -328,7 +336,8 @@ macOS Finder와 IINA의 촘촘한 구조 위에 라이브러리 사이드바·�
 - **Do** 모든 상호작용 대상의 터치 영역을 최소 `48dp` 이상으로 유지하고 한국어 접근성 설명을 제공한다.
 
 ### Don't:
-- **Don't** 행마다 테두리 카드(`.border(...)`), 점선 추가 카드, 한쪽 세로 색 막대, 행 오른쪽 `>` 꺾쇠 아이콘을 넣지 않는다.
+- **Don't** 행마다 테두리 카드(`.border(...)`), 점선 추가 카드, 한쪽 세로 색 막대를 넣지 않고, 선택·토글 행에 꺾쇠를 붙이지 않는다.
+- **Don't** 목록에 파일 확장자, 원시 IP, 상태가 없는 행의 기본값 텍스트("새 화" 같은)를 반복해 띄우지 않는다.
 - **Don't** 문자 글리프(`›`, `✓`, `⏮`, `+`)를 아이콘 대신 쓰지 않는다.
-- **Don't** 주 버튼에 순백(`#FFFFFF`)이나 금색(`primary`)을 채워 어두운 화면에서 눈부시게 만들지 않는다.
+- **Don't** 주 버튼에 순백(`#FFFFFF`)이나 아이보리를 채워 어두운 화면에서 눈부시게 만들지 않고, 바탕·카드에 인디고 틴트를 깔지 않는다.
 - **Don't** `SurfaceView` 위 조작 판이나 설정 서랍에 의미 없는 `Modifier.blur`를 걸지 않고, 재생 설정이 열려 있을 때 하단 조작 판을 동시에 띄우지 않는다.

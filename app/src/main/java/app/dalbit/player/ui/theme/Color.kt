@@ -6,18 +6,20 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 /**
- * Pure Cinema Darkroom scheme: neutral near-black surfaces keep the chrome quiet behind real
- * Liquid Glass refraction, while restrained Moonlight Ivory marks active state.
+ * Phase Drift (dark): neutral near-black surfaces keep the chrome quiet behind real Liquid Glass
+ * refraction, while Phase Indigo marks everything the user presses, toggles, or selects.
+ * Moonlight Ivory is reserved for viewing traces (see [DalbitExtendedColors.videoProgressActive]).
  */
 val DalbitDarkColorScheme = darkColorScheme(
-    primary = Color(0xFFEFE3C8),
-    onPrimary = Color(0xFF121215),
-    primaryContainer = Color(0xFF26262B),
-    onPrimaryContainer = Color(0xFFF4F4F6),
+    primary = Color(0xFF8EA0E6),
+    onPrimary = Color(0xFF0C0C0E),
+    primaryContainer = Color(0xFF222845),
+    onPrimaryContainer = Color(0xFFE4E8FA),
     secondary = Color(0xFFC6C6CE),
     onSecondary = Color(0xFF0C0C0E),
     secondaryContainer = Color(0xFF242429),
     onSecondaryContainer = Color(0xFFF4F4F6),
+    // Ivory is a viewing trace, not chrome: it stays available but nothing in the UI uses it.
     tertiary = Color(0xFFEFE3C8),
     onTertiary = Color(0xFF121215),
     tertiaryContainer = Color(0xFF26262B),
@@ -45,22 +47,23 @@ val DalbitDarkColorScheme = darkColorScheme(
 )
 
 /**
- * Pure Cinema Daylight scheme: cool neutral paper surfaces keep frosted Liquid Glass crisp,
- * while Deep Moonlight Bronze keeps >= 4.5:1 contrast on light containers.
+ * Phase Drift (light): cool neutral paper surfaces keep frosted Liquid Glass crisp, while Phase
+ * Indigo keeps >= 4.5:1 contrast on light containers. No bronze: the palette is achromatic plus
+ * indigo, with ivory reserved for viewing traces only.
  */
 val DalbitLightColorScheme = lightColorScheme(
-    primary = Color(0xFF7A5D24),
+    primary = Color(0xFF4258C2),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFFFFF),
-    onPrimaryContainer = Color(0xFF141417),
+    primaryContainer = Color(0xFFE8ECFA),
+    onPrimaryContainer = Color(0xFF1D2A6B),
     secondary = Color(0xFF4A4A54),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFE5E5EC),
     onSecondaryContainer = Color(0xFF141417),
-    tertiary = Color(0xFF7A5D24),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFF3EBDC),
-    onTertiaryContainer = Color(0xFF3E2D0D),
+    tertiary = Color(0xFFEFE3C8),
+    onTertiary = Color(0xFF141417),
+    tertiaryContainer = Color(0xFFF1ECDD),
+    onTertiaryContainer = Color(0xFF3A342A),
     background = Color(0xFFF4F4F7),
     onBackground = Color(0xFF141417),
     surface = Color(0xFFF4F4F7),
@@ -100,6 +103,11 @@ data class DalbitExtendedColors(
     val glassFillSubtle: Color,
     val glassFill: Color,
     val glassFillActive: Color,
+    /** Segmented control track behind the selected chip. */
+    val segmentedTrack: Color,
+    /** Fill for the primary action button and the switch-on track. */
+    val primaryAction: Color,
+    val onPrimaryAction: Color,
     val sidebarSelectionFill: Color,
     val scrubberTrack: Color,
     val scrubberBuffer: Color,
@@ -128,8 +136,11 @@ val DarkDalbitExtendedColors = DalbitExtendedColors(
     glassDivider = Color(0x14FFFFFF),
     glassFillSubtle = Color(0x1AFFFFFF),
     glassFill = Color(0x24FFFFFF),
-    glassFillActive = Color(0x1FEFE3C8),
-    sidebarSelectionFill = Color(0x17FFFFFF),
+    glassFillActive = Color(0x1F8EA0E6),
+    segmentedTrack = Color(0xFF101014),
+    primaryAction = Color(0xFF4B60C7),
+    onPrimaryAction = Color(0xFFF4F5FA),
+    sidebarSelectionFill = Color(0x296B80DC),
     scrubberTrack = Color(0x33FFFFFF),
     scrubberBuffer = Color(0x52FFFFFF),
     scrubberMarker = Color(0x73FFFFFF),
@@ -157,8 +168,11 @@ val LightDalbitExtendedColors = DalbitExtendedColors(
     glassDivider = Color(0x14000000),
     glassFillSubtle = Color(0x0D000000),
     glassFill = Color(0x14000000),
-    glassFillActive = Color(0x1A7A5D24),
-    sidebarSelectionFill = Color(0x12000000),
+    glassFillActive = Color(0x1A4258C2),
+    segmentedTrack = Color(0xFFE6E6EE),
+    primaryAction = Color(0xFF4258C2),
+    onPrimaryAction = Color(0xFFFFFFFF),
+    sidebarSelectionFill = Color(0x1C4258C2),
     scrubberTrack = Color(0x33FFFFFF),
     scrubberBuffer = Color(0x52FFFFFF),
     scrubberMarker = Color(0x73FFFFFF),

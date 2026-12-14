@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,16 +44,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dalbit.player.R
@@ -377,30 +376,46 @@ private fun progressOf(media: RecentMedia): Float? {
     return if (media.completed) 1f else (media.positionSeconds / duration).toFloat().coerceIn(0f, 1f)
 }
 
-@Composable
-private fun cardSubtitle(
-    media: RecentMedia,
-    location: String,
-    parsed: ParsedMediaDisplay,
-    emphasis: Color,
-    rest: Color,
-) = buildAnnotatedString {
-    val prefix = if (parsed.episodeLabel != null) {
-        val source = location.substringBefore(" · ")
-        if (source == location) parsed.episodeLabel else "$source · ${parsed.episodeLabel}"
-    } else {
-        location
-    }
-    withStyle(SpanStyle(color = rest)) { append(prefix) }
-    val duration = media.durationSeconds
-    when {
-        media.completed -> withStyle(SpanStyle(color = rest)) { append(" · 다 봄") }
-        duration != null && duration > 0.0 -> {
-            withStyle(SpanStyle(color = rest)) { append(" · ") }
-            withStyle(SpanStyle(color = emphasis, fontWeight = FontWeight.Medium)) { append(formatClock(media.positionSeconds)) }
-            withStyle(SpanStyle(color = rest)) { append(" / ${formatClock(duration)}") }
-        }
-    }
+/** A started episode keeps at least a 4% ivory sliver so early progress stays visible. */
+private fun visibleProgress(fraction: Float, completed: Boolean): Float =
+    if (!completed && fraction > 0f) fraction.coerceAtLeast(0.04f) else fraction
+
+/** The episode code alone: the season-folder prefix duplicates the series title already shown above. */
+internal fun compactEpisodeLabel(label: String): String =
+    label.substringAfterLast(" · ").trim().ifEmpty { label }
+
+/** `S01E02 · 명건 나스` for a series episode, otherwise the location label; no times, no season duplicate. */
+internal fun cardSubtitle(location: String, parsed: ParsedMediaDisplay): String {
+    val episode = parsed.episodeLabel?.let(::compactEpisodeLabel)?.takeIf { it.isNotEmpty() } ?: return location
+    val server = location.substringBefore(" · ").trim()
+    return if (server.isEmpty()) episode else "$episode · $server"
+}
+
+/**
+ * Thumbnail time badge: the remaining watch time ("23분 남음"), or the total length when the saved
+ * position is unknown. Completed and duration-less items carry no badge.
+ */
+internal fun cardTimeBadge(positionSeconds: Double, durationSeconds: Double?, completed: Boolean): String? {
+    if (completed || durationSeconds == null || durationSeconds <= 0.0) return null
+    if (positionSeconds <= 0.0) return minuteText((durationSeconds / 60.0).toLong().coerceAtLeast(1))
+    val remaining = durationSeconds - positionSeconds
+    if (remaining <= 60.0) return "1분 미만 남음"
+    return "${minuteText((remaining / 60.0).toLong())} 남음"
+}
+
+/** "24분", "1시간", "1시간 10분" — short enough for a thumbnail badge. */
+internal fun minuteText(minutes: Long): String {
+    if (minutes < 60) return "${minutes.coerceAtLeast(1)}분"
+    val hours = minutes / 60
+    val rest = minutes % 60
+    return if (rest == 0L) "${hours}시간" else "${hours}시간 ${rest}분"
+}
+
+/** "최근 시청 · S01E02" (or "다시 보기") so the hero never repeats the CTA wording. */
+internal fun heroEyebrow(completed: Boolean, episodeLabel: String?): String {
+    val base = if (completed) "다시 보기" else "최근 시청"
+    val episode = episodeLabel?.let(::compactEpisodeLabel)?.takeIf { it.isNotEmpty() }
+    return if (episode == null) base else "$base · $episode"
 }
 
 private val VideoExtensionPattern = Regex("\\.(mkv|mp4|avi|mov|webm|ts|m2ts|flv|wmv|m4v|mpg|mpeg)$", RegexOption.IGNORE_CASE)
@@ -411,124 +426,263 @@ fun displayMediaTitle(rawName: String): String {
     return if (match.range.first > 0) rawName.substring(0, match.range.first) else rawName
 }
 
-/** Full-bleed flat cinema hero rendered only when a real video frame exists. */
+/**
+ * Continue Watching spotlight. From 700 dp it is a split 16:9 frame plus a dark info card; narrower
+ * screens keep the full-bleed overlay. Both drop the duplicated "이어서 재생" eyebrow.
+ */
 @Composable
 private fun LeadHero(media: RecentMedia, location: String, onOpen: () -> Unit, onRemove: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val thumbnail by rememberThumbnail(media.thumbnailPath)
     val parsed = remember(media.name, location) { parseMediaDisplay(media.name, location) }
-    val shape = RoundedCornerShape(12.dp)
     val action = if (media.completed) "처음부터 재생" else "이어서 재생"
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(232.dp)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            .dalbitFocusRing(shape)
-            .combinedClickable(
-                role = Role.Button,
-                onClickLabel = action,
-                onClick = onOpen,
-                onLongClick = { menuOpen = true },
-                onLongClickLabel = "목록에서 빼기",
-            ),
-    ) {
-        DalbitTheme(darkTheme = true) {
-            Box(Modifier.fillMaxSize()) {
-                thumbnail?.let {
-                    Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val split = maxWidth >= 700.dp
+        val shape = RoundedCornerShape(if (split) 14.dp else 12.dp)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(if (split) 240.dp else 232.dp)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                .dalbitFocusRing(shape)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = action,
+                    onClick = onOpen,
+                    onLongClick = { menuOpen = true },
+                    onLongClickLabel = "목록에서 빼기",
+                ),
+        ) {
+            DalbitTheme(darkTheme = true) {
+                if (split) {
+                    SplitHeroBody(media, parsed, thumbnail, action, onOpen)
+                } else {
+                    NarrowHeroBody(media, location, parsed, thumbnail, action, onOpen)
                 }
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.horizontalGradient(
-                            0f to Color.Black.copy(alpha = 0.78f),
-                            0.5f to Color.Black.copy(alpha = 0.28f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
+            }
+            HeroMenu(
+                expanded = menuOpen,
+                onOpen = { menuOpen = true },
+                onDismiss = { menuOpen = false },
+                onRemove = onRemove,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SplitHeroBody(
+    media: RecentMedia,
+    parsed: ParsedMediaDisplay,
+    thumbnail: ImageBitmap?,
+    action: String,
+    onOpen: () -> Unit,
+) {
+    Row(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .aspectRatio(16f / 9f)
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+        ) {
+            if (thumbnail != null) {
+                Image(thumbnail, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else {
+                Icon(
+                    painterResource(R.drawable.ic_movie),
+                    contentDescription = null,
+                    tint = DalbitTheme.colors.textTertiary.copy(alpha = 0.45f),
+                    modifier = Modifier.align(Alignment.Center).size(26.dp),
                 )
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            0.2f to Color.Transparent,
-                            0.7f to Color.Black.copy(alpha = 0.45f),
-                            1f to Color.Black.copy(alpha = 0.85f),
-                        ),
-                    ),
-                )
-                Row(
-                    Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = if (media.completed) "다시 보기" else "이어서 재생",
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(bottom = 3.dp),
-                        )
-                        Text(
-                            parsed.primaryTitle,
-                            color = DalbitTheme.colors.onGlassPrimary,
-                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            cardSubtitle(media, location, parsed, DalbitTheme.colors.onGlassPrimary, DalbitTheme.colors.onGlassSecondary),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                            modifier = Modifier.padding(top = 3.dp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    PrimaryPillButton(
-                        text = action,
-                        onClick = onOpen,
-                        modifier = Modifier.clearAndSetSemantics { },
-                        leadingIcon = R.drawable.ic_play,
-                    )
-                }
-                progressOf(media)?.let { fraction ->
-                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.5.dp).background(DalbitTheme.colors.scrubberTrack)) {
-                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
-                    }
-                }
             }
         }
-        Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)) {
-            val pillShape = RoundedCornerShape(8.dp)
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column {
+                Text(
+                    text = heroEyebrow(media.completed, parsed.episodeLabel),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Text(
+                    text = parsed.primaryTitle,
+                    color = DalbitTheme.colors.onGlassPrimary,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, fontWeight = FontWeight.Bold),
+                    // Keeps the two-line title clear of the ⋮ menu in the card's top-right corner.
+                    modifier = Modifier.padding(top = 4.dp, end = 32.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                HeroProgress(media, Modifier.padding(top = 12.dp))
+            }
+            PrimaryPillButton(
+                text = action,
+                onClick = onOpen,
+                modifier = Modifier.clearAndSetSemantics { },
+                leadingIcon = R.drawable.ic_play,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NarrowHeroBody(
+    media: RecentMedia,
+    location: String,
+    parsed: ParsedMediaDisplay,
+    thumbnail: ImageBitmap?,
+    action: String,
+    onOpen: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        thumbnail?.let {
+            Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0f to Color.Black.copy(alpha = 0.78f),
+                    0.5f to Color.Black.copy(alpha = 0.28f),
+                    1f to Color.Transparent,
+                ),
+            ),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.2f to Color.Transparent,
+                    0.7f to Color.Black.copy(alpha = 0.45f),
+                    1f to Color.Black.copy(alpha = 0.85f),
+                ),
+            ),
+        )
+        Row(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = heroEyebrow(media.completed, parsed.episodeLabel),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(bottom = 3.dp),
+                )
+                Text(
+                    text = parsed.primaryTitle,
+                    color = DalbitTheme.colors.onGlassPrimary,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = cardSubtitle(location, parsed),
+                    color = DalbitTheme.colors.onGlassSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 3.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            PrimaryPillButton(
+                text = action,
+                onClick = onOpen,
+                modifier = Modifier.clearAndSetSemantics { },
+                leadingIcon = R.drawable.ic_play,
+            )
+        }
+        progressOf(media)?.let { fraction ->
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(DalbitTheme.colors.scrubberTrack)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(visibleProgress(fraction, media.completed))
+                        .fillMaxHeight()
+                        .background(DalbitTheme.colors.videoProgressActive),
+                )
+            }
+        }
+    }
+}
+
+/** Ivory watch trace plus `08:00 / 23:41`, or the total length once completed. */
+@Composable
+private fun HeroProgress(media: RecentMedia, modifier: Modifier = Modifier) {
+    val duration = media.durationSeconds?.takeIf { it > 0.0 }
+    val fraction = progressOf(media)
+    if (fraction != null && duration != null) {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.weight(1f).height(3.dp).background(DalbitTheme.colors.scrubberTrack)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(visibleProgress(fraction, media.completed))
+                        .fillMaxHeight()
+                        .background(DalbitTheme.colors.videoProgressActive),
+                )
+            }
+            Text(
+                text = if (media.completed) {
+                    formatClock(duration)
+                } else {
+                    "${formatClock(media.positionSeconds)} / ${formatClock(duration)}"
+                },
+                color = DalbitTheme.colors.onGlassSecondary,
+                style = TimecodeStyle,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroMenu(
+    expanded: Boolean,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier) {
+        val pillShape = RoundedCornerShape(8.dp)
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(pillShape)
+                .clickable(role = Role.Button, onClickLabel = "더보기", onClick = onOpen),
+            contentAlignment = Alignment.Center,
+        ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(30.dp)
                     .clip(pillShape)
-                    .clickable(role = Role.Button, onClickLabel = "더보기", onClick = { menuOpen = true }),
+                    .background(DalbitTheme.colors.overlayChip),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(pillShape)
-                        .background(DalbitTheme.colors.overlayChip),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_more_vert),
-                        contentDescription = "더보기",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_more_vert),
+                    contentDescription = "더보기",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
             }
-            DropdownMenu(
-                expanded = menuOpen,
-                onDismissRequest = { menuOpen = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-                DropdownMenuItem(text = { Text("목록에서 빼기") }, onClick = { menuOpen = false; onRemove() })
-            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            DropdownMenuItem(text = { Text("목록에서 빼기") }, onClick = { onDismiss(); onRemove() })
         }
     }
 }
@@ -617,7 +771,7 @@ private fun CompactResumeStrip(media: RecentMedia, location: String, onOpen: () 
     }
 }
 
-/** Frameless 16:9 cinema poster card with flat edge, time badge, ivory progress bar, and parsed series title. */
+/** Frameless 16:9 cinema card: remaining-time badge, ivory 3 dp progress, and a ⋮ beside the title. */
 @Composable
 private fun MediaPosterCard(
     media: RecentMedia,
@@ -629,8 +783,10 @@ private fun MediaPosterCard(
     var menuOpen by remember { mutableStateOf(false) }
     val thumbnail by rememberThumbnail(media.thumbnailPath, with(LocalDensity.current) { 360.dp.roundToPx() })
     val parsed = remember(media.name, location) { parseMediaDisplay(media.name, location) }
+    val badge = remember(media.positionSeconds, media.durationSeconds, media.completed) {
+        cardTimeBadge(media.positionSeconds, media.durationSeconds, media.completed)
+    }
     val cardShape = RoundedCornerShape(9.dp)
-    val chipShape = RoundedCornerShape(7.dp)
     Column(
         modifier = modifier
             .clip(cardShape)
@@ -673,39 +829,7 @@ private fun MediaPosterCard(
                 modifier = Modifier.align(Alignment.Center).size(22.dp),
             )
 
-            Box(Modifier.align(Alignment.TopEnd)) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(chipShape)
-                        .clickable(role = Role.Button, onClickLabel = "더보기", onClick = { menuOpen = true }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(chipShape)
-                            .background(DalbitTheme.colors.overlayChip),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_more_vert),
-                            contentDescription = "더보기",
-                            tint = DalbitTheme.colors.onGlassSecondary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
-                }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    DropdownMenuItem(text = { Text("목록에서 빼기") }, onClick = { menuOpen = false; onRemove() })
-                }
-            }
-
-            if (thumbnail != null && !media.completed && media.positionSeconds > 0.0) {
+            badge?.let { label ->
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -715,7 +839,7 @@ private fun MediaPosterCard(
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        text = formatClock(media.positionSeconds),
+                        text = label,
                         color = DalbitTheme.colors.onGlassPrimary,
                         style = TimecodeStyle,
                     )
@@ -723,16 +847,17 @@ private fun MediaPosterCard(
             }
 
             progressOf(media)?.let { fraction ->
+                val visible = visibleProgress(fraction, media.completed)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .height(2.5.dp)
+                        .height(3.dp)
                         .background(if (thumbnail != null) DalbitTheme.colors.scrubberTrack else MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Box(
                         Modifier
-                            .fillMaxWidth(fraction)
+                            .fillMaxWidth(visible)
                             .fillMaxHeight()
                             .background(if (thumbnail != null) DalbitTheme.colors.videoProgressActive else MaterialTheme.colorScheme.primary),
                     )
@@ -740,20 +865,44 @@ private fun MediaPosterCard(
             }
         }
 
-        Text(
-            text = parsed.primaryTitle,
-            color = MaterialTheme.colorScheme.onSurface,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 9.dp),
-        )
-        Text(
-            text = cardSubtitle(media, location, parsed, MaterialTheme.colorScheme.onSurface, DalbitTheme.colors.textTertiary),
-            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp),
-        )
+        // Title and subtitle stack beside the menu so the 48dp touch target adds no gap between them.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.weight(1f).padding(top = 2.dp)) {
+                Text(
+                    text = parsed.primaryTitle,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = cardSubtitle(location, parsed),
+                    color = DalbitTheme.colors.textTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Box(Modifier.offset(x = 12.dp, y = (-10).dp)) {
+                DalbitIconButton(
+                    icon = R.drawable.ic_more_vert,
+                    contentDescription = "더보기",
+                    onClick = { menuOpen = true },
+                    tint = DalbitTheme.colors.textTertiary,
+                    iconSize = 18,
+                )
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    DropdownMenuItem(text = { Text("목록에서 빼기") }, onClick = { menuOpen = false; onRemove() })
+                }
+            }
+        }
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -137,7 +138,8 @@ internal fun SettingsPane(
             Modifier
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = horizontal, vertical = if (showTitle) 28.dp else 12.dp)
-                .widthIn(max = 760.dp),
+                .widthIn(max = 820.dp)
+                .align(Alignment.TopCenter),
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             if (showTitle) PaneTitle("설정")
@@ -163,7 +165,7 @@ internal fun SettingsPane(
                     optionLabel = { it.label },
                     onSelect = { settings.onSelectShader(it.preset) },
                     compact = compact,
-                    wideWidth = 300.dp,
+                    wideWidth = 240.dp,
                 )
                 GroupDivider()
                 GroupSwitchRow(
@@ -181,7 +183,7 @@ internal fun SettingsPane(
                     optionLabel = { it.label },
                     onSelect = settings.onSelectDefaultFit,
                     compact = compact,
-                    wideWidth = 300.dp,
+                    wideWidth = 240.dp,
                 )
                 GroupDivider()
                 GroupSwitchRow(
@@ -200,7 +202,7 @@ internal fun SettingsPane(
                     optionLabel = { it.label },
                     onSelect = settings.onSelectAudioLanguage,
                     compact = compact,
-                    wideWidth = 360.dp,
+                    wideWidth = 320.dp,
                 )
                 GroupDivider()
                 GroupSwitchRow(
@@ -219,8 +221,7 @@ internal fun SettingsPane(
                     optionLabel = { it.label },
                     onSelect = settings.onSelectSubtitleLanguage,
                     compact = compact,
-                    // Five segments ("파일 기본" included) clip at the four-option width.
-                    wideWidth = 420.dp,
+                    wideWidth = 400.dp,
                 )
                 GroupDivider()
                 GroupRow(
@@ -253,13 +254,14 @@ internal fun SettingsPane(
                     optionLabel = { it.label },
                     onSelect = settings.onSelectControlBarStyle,
                     compact = compact,
-                    wideWidth = 220.dp,
+                    wideWidth = 240.dp,
                 )
                 GroupDivider()
                 GroupRow(
                     label = "제스처 및 단축키",
                     supporting = "화면 스와이프, 핀치 줌, 키보드 단축키 안내",
                     onClick = { shortcutsOpen = true },
+                    showChevron = true,
                 )
             }
             GroupedSection(title = "저장 공간") {
@@ -271,7 +273,7 @@ internal fun SettingsPane(
                         TextButton(
                             onClick = onClearThumbnails,
                             enabled = thumbnailCacheBytes > 0,
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text("비우기")
@@ -296,12 +298,14 @@ internal fun SettingsPane(
                     value = SOURCE_URL.removePrefix("https://"),
                     // No browser installed throws; the row then simply does nothing.
                     onClick = { runCatching { uriHandler.openUri(SOURCE_URL) } },
+                    showChevron = true,
                 )
                 GroupDivider()
                 GroupRow(
                     label = "오픈소스 라이선스",
                     supporting = "달빛(GPL-3.0-or-later)과 포함된 구성 요소의 고지와 원문",
                     onClick = onOpenLicenses,
+                    showChevron = true,
                 )
             }
             GroupedSection(title = "개발자") {
@@ -316,6 +320,7 @@ internal fun SettingsPane(
                     label = "로그 보기",
                     supporting = "주소와 자격 증명은 가려서 보여 줍니다",
                     onClick = { logOpen = true },
+                    showChevron = true,
                 )
             }
         }
@@ -430,7 +435,7 @@ private fun UpdateRow(
 private fun UpdateAction(label: String, onClick: () -> Unit) {
     TextButton(
         onClick = onClick,
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
         modifier = Modifier.heightIn(min = 48.dp),
     ) {
         Text(label)

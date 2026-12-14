@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.dalbit.player.R
 import app.dalbit.player.data.FolderPin
+import app.dalbit.player.data.FolderProtocol
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.RecentMedia
 import app.dalbit.player.playback.RecentOrder
@@ -128,6 +129,8 @@ fun LibraryScreen(
     onRemoveServer: (SmbServer) -> Unit,
     serverLabel: (SmbServer) -> String,
     pins: List<FolderPin>,
+    /** Path inside the open server folder, so the pinned row can show the current location. */
+    currentFolderPath: String? = null,
     onOpenPin: (FolderPin) -> Unit,
     onRemovePin: (FolderPin) -> Unit,
     onRestorePin: (FolderPin) -> Unit = {},
@@ -240,36 +243,41 @@ fun LibraryScreen(
             recent.firstOrNull { !it.completed && !it.thumbnailPath.isNullOrBlank() }?.thumbnailPath
                 ?: recent.firstOrNull { !it.thumbnailPath.isNullOrBlank() }?.thumbnailPath
         }
-        val ambientBitmap by rememberThumbnail(ambientThumbnailPath)
+        // The blurred artwork is the Continue Watching signature; folder and settings stay clean.
+        val ambientBitmap by rememberThumbnail(
+            ambientThumbnailPath.takeIf { destination == LibraryDestination.ContinueWatching },
+        )
         val bgColor = MaterialTheme.colorScheme.background
         val isDark = DalbitTheme.colors.isDark
 
         Box(Modifier.fillMaxSize().layerBackdrop(libraryBackdrop)) {
             Box(Modifier.fillMaxSize().background(bgColor))
-            ambientBitmap?.let { bitmap ->
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    colorFilter = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.55f) }) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.62f)
-                        .blur(64.dp)
-                        .alpha(if (isDark) 0.24f else 0.18f),
-                )
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.65f)
-                        .background(
-                            Brush.verticalGradient(
-                                0f to bgColor.copy(alpha = if (isDark) 0.42f else 0.48f),
-                                0.55f to bgColor.copy(alpha = if (isDark) 0.84f else 0.88f),
-                                1f to bgColor,
+            if (destination == LibraryDestination.ContinueWatching) {
+                ambientBitmap?.let { bitmap ->
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        colorFilter = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.55f) }) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.62f)
+                            .blur(64.dp)
+                            .alpha(if (isDark) 0.24f else 0.18f),
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.65f)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to bgColor.copy(alpha = if (isDark) 0.42f else 0.48f),
+                                    0.55f to bgColor.copy(alpha = if (isDark) 0.84f else 0.88f),
+                                    1f to bgColor,
+                                ),
                             ),
-                        ),
-                )
+                    )
+                }
             }
         }
 
@@ -304,6 +312,7 @@ fun LibraryScreen(
                                 destination = destination,
                                 servers = servers,
                                 pins = pins,
+                                currentFolderPath = currentFolderPath,
                                 onNavigate = onNavigate,
                                 onOpenDevice = onOpenDevice,
                                 onAddServer = onAddServer,
@@ -320,6 +329,7 @@ fun LibraryScreen(
                                 recentCount = recent.size,
                                 servers = servers,
                                 serverLabel = serverLabel,
+                                currentFolderPath = currentFolderPath,
                                 onNavigate = onNavigate,
                                 onOpenDevice = onOpenDevice,
                                 onAddServer = onAddServer,
@@ -359,6 +369,7 @@ fun LibraryScreen(
                                 recentCount = recent.size,
                                 servers = servers,
                                 serverLabel = serverLabel,
+                                currentFolderPath = currentFolderPath,
                                 onNavigate = { closeThen { onNavigate(it) } },
                                 onOpenDevice = { closeThen(onOpenDevice) },
                                 onAddServer = { closeThen(onAddServer) },
@@ -423,6 +434,7 @@ private fun LibraryDrawer(
     recentCount: Int,
     servers: List<SmbServer>,
     serverLabel: (SmbServer) -> String,
+    currentFolderPath: String?,
     onNavigate: (LibraryDestination) -> Unit,
     onOpenDevice: () -> Unit,
     onAddServer: () -> Unit,
@@ -434,6 +446,7 @@ private fun LibraryDrawer(
     modifier: Modifier = Modifier,
     onCollapse: (() -> Unit)? = null,
 ) {
+    val openServerId = (destination as? LibraryDestination.Folder)?.serverId
     Column(modifier.fillMaxHeight().padding(horizontal = 12.dp, vertical = 16.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -484,8 +497,8 @@ private fun LibraryDrawer(
                 DrawerRow(
                     icon = R.drawable.ic_folder,
                     label = server.name,
-                    supporting = serverLabel(server),
-                    selected = destination == LibraryDestination.Folder(server.id),
+                    supporting = serverProtocolLabel(server),
+                    selected = openServerId == server.id && pins.none { it.serverId == server.id && it.path == currentFolderPath },
                     onClick = { onNavigate(LibraryDestination.Folder(server.id)) },
                     onLongClick = { menuOpen = true },
                     onLongClickLabel = "편집 또는 삭제",
@@ -495,8 +508,8 @@ private fun LibraryDrawer(
                                 icon = R.drawable.ic_more_vert,
                                 contentDescription = "${server.name} 더보기",
                                 onClick = { menuOpen = true },
-                                tint = if (destination == LibraryDestination.Folder(server.id)) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                tint = if (openServerId == server.id && pins.none { it.serverId == server.id && it.path == currentFolderPath }) {
+                                    MaterialTheme.colorScheme.primary
                                 } else {
                                     DalbitTheme.colors.textTertiary
                                 },
@@ -547,7 +560,7 @@ private fun LibraryDrawer(
                         icon = R.drawable.ic_pin,
                         label = label,
                         supporting = server.name,
-                        selected = false,
+                        selected = openServerId == pin.serverId && currentFolderPath != null && pin.path == currentFolderPath,
                         onClick = { onOpenPin(pin) },
                         onLongClick = { menuOpen = true },
                         onLongClickLabel = "고정 해제",
@@ -592,6 +605,7 @@ private fun LibraryRail(
     destination: LibraryDestination,
     servers: List<SmbServer>,
     pins: List<FolderPin>,
+    currentFolderPath: String?,
     onNavigate: (LibraryDestination) -> Unit,
     onOpenDevice: () -> Unit,
     onAddServer: () -> Unit,
@@ -602,6 +616,7 @@ private fun LibraryRail(
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val openServerId = (destination as? LibraryDestination.Folder)?.serverId
     Column(
         modifier = modifier
             .fillMaxHeight()
@@ -661,7 +676,7 @@ private fun LibraryRail(
                     RailIconButton(
                         icon = R.drawable.ic_folder,
                         contentDescription = server.name,
-                        selected = destination == LibraryDestination.Folder(server.id),
+                        selected = openServerId == server.id && pins.none { it.serverId == server.id && it.path == currentFolderPath },
                         onClick = { onNavigate(LibraryDestination.Folder(server.id)) },
                         onLongClick = { menuOpen = true },
                         onLongClickLabel = "편집 또는 삭제",
@@ -707,7 +722,7 @@ private fun LibraryRail(
                         RailIconButton(
                             icon = R.drawable.ic_pin,
                             contentDescription = label,
-                            selected = false,
+                            selected = openServerId == pin.serverId && currentFolderPath != null && pin.path == currentFolderPath,
                             onClick = { onOpenPin(pin) },
                             onLongClick = { menuOpen = true },
                             onLongClickLabel = "고정 해제",
@@ -775,7 +790,7 @@ private fun RailIconButton(
             Icon(
                 painterResource(icon),
                 contentDescription = null,
-                tint = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                tint = if (selected) colors.primary else colors.onSurfaceVariant,
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -798,7 +813,7 @@ private fun DrawerRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val rowShape = RoundedCornerShape(8.dp)
-    val content = if (selected) colors.onSurface else colors.onSurfaceVariant
+    val content = if (selected) colors.primary else colors.onSurfaceVariant
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -828,7 +843,7 @@ private fun DrawerRow(
             Icon(
                 painterResource(icon),
                 contentDescription = null,
-                tint = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                tint = content,
                 modifier = Modifier.size(18.dp),
             )
             Column(Modifier.weight(1f)) {
@@ -862,6 +877,12 @@ private fun DrawerRow(
 /** The sidebar label of a pinned folder: its last path segment, or the server name for the share root. */
 internal fun pinLabel(pin: FolderPin, serverName: String): String =
     pin.path.split('/').lastOrNull { it.isNotEmpty() } ?: serverName
+
+/** Second line of the sidebar folder entry: protocol only, so private IPs never truncate there. */
+internal fun serverProtocolLabel(server: SmbServer): String = when (server.protocol) {
+    FolderProtocol.SMB -> "SMB"
+    FolderProtocol.WEBDAV -> "WebDAV"
+}
 
 private val MediaIdBracketPattern = Regex("\\s*\\[(?:tvdb|tmdb|imdb)id[-=][^\\]]+\\]\\s*$", RegexOption.IGNORE_CASE)
 private val SeasonFolderPattern = Regex(

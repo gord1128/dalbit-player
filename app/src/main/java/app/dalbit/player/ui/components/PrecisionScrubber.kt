@@ -1,18 +1,20 @@
 package app.dalbit.player.ui.components
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -28,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.dalbit.player.playback.MediaChapter
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.LocalReduceMotion
 import app.dalbit.player.ui.theme.TimecodeStyle
 
 /** Returns the trimmed non-blank title of the chapter active at [positionSeconds], or null. */
@@ -83,9 +86,16 @@ fun PrecisionScrubber(
         }
     }
 
+    val reduceMotion = LocalReduceMotion.current
     val trackHeight by animateDpAsState(
         targetValue = if (isDragging) 6.dp else 4.dp,
+        animationSpec = if (reduceMotion) snap() else tween(120),
         label = "trackHeight"
+    )
+    val thumbSize by animateDpAsState(
+        targetValue = if (isDragging) 14.dp else 10.dp,
+        animationSpec = if (reduceMotion) snap() else tween(120),
+        label = "thumbSize"
     )
 
     val currentProgress = if (isDragging) {
@@ -202,12 +212,12 @@ fun PrecisionScrubber(
     ) {
         val width = maxWidth
 
-        // Background track
+        // Background track, fully rounded at both ends.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(trackHeight)
-                .clip(RoundedCornerShape(2.dp))
+                .clip(CircleShape)
                 .background(DalbitTheme.colors.scrubberTrack)
         )
 
@@ -217,18 +227,18 @@ fun PrecisionScrubber(
                 modifier = Modifier
                     .width(width * bufferPercent.coerceIn(0f, 1f))
                     .height(trackHeight)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(CircleShape)
                     .background(DalbitTheme.colors.scrubberBuffer)
             )
         }
 
-        // Played span: white, never the accent color.
+        // Played span in moonlight ivory, matching the library progress bars.
         Box(
             modifier = Modifier
                 .width(width * currentProgress)
                 .height(trackHeight)
-                .clip(RoundedCornerShape(2.dp))
-                .background(DalbitTheme.colors.onGlassPrimary)
+                .clip(CircleShape)
+                .background(DalbitTheme.colors.videoProgressActive)
         )
 
         // A chapter boundary is a 2×10 dp tick above the track.
@@ -250,24 +260,14 @@ fun PrecisionScrubber(
             }
         }
 
-        // Playhead: a 2×14 dp bar at rest, the previous enlarged thumb while dragging.
-        if (isDragging) {
-            Box(
-                modifier = Modifier
-                    .offset(x = width * currentProgress - 6.dp)
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(DalbitTheme.colors.onGlassPrimary)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .offset(x = width * currentProgress - 1.dp)
-                    .width(2.dp)
-                    .height(14.dp)
-                    .background(DalbitTheme.colors.onGlassPrimary)
-            )
-        }
+        // Playhead: a 10 dp round white thumb that grows to 14 dp while dragging.
+        Box(
+            modifier = Modifier
+                .offset(x = width * currentProgress - thumbSize / 2)
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(Color.White)
+        )
 
         // Hover or Drag preview tooltip bubble
         val previewFraction = if (isDragging) dragProgress else hoverProgress

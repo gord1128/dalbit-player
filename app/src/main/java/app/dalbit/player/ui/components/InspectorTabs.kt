@@ -2,19 +2,27 @@ package app.dalbit.player.ui.components
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -29,6 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,15 +116,15 @@ fun VideoTabContent(
     )
 
     InspectorTabColumn(modifier = modifier) {
-        GroupedSection(title = "화면 비율") {
-            VideoFit.entries.forEachIndexed { index, fit ->
-                if (index > 0) GroupDivider()
-                GroupRow(
-                    label = fit.label,
-                    selected = fit == currentFit,
-                    onClick = { onSelectFit(fit) },
-                )
-            }
+        Column {
+            SectionHeader("화면 비율")
+            SegmentedChoice(
+                options = VideoFit.entries,
+                selected = currentFit,
+                label = { it.label },
+                onSelect = onSelectFit,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         Column {
@@ -122,10 +132,7 @@ fun VideoTabContent(
             SegmentedChoice(
                 options = speeds,
                 selected = selectedSpeed,
-                label = { speed ->
-                    if (speed == 1.0 || speed == 2.0) String.format(Locale.US, "%.1f", speed)
-                    else speed.toString()
-                },
+                label = { speed -> speedLabel(speed) },
                 onSelect = onSelectSpeed,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -197,8 +204,6 @@ fun AudioTabContent(
     spdifOutput: () -> Boolean = { false },
     modifier: Modifier = Modifier
 ) {
-    val colors = DalbitTheme.colors
-    val clampedVolume = volumePercent.coerceIn(100, 200)
     val currentSpdifOutput by rememberUpdatedState(spdifOutput)
     var spdif by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -240,56 +245,14 @@ fun AudioTabContent(
             if (spdif) {
                 // The engine cannot amplify a bitstream; the slider would do nothing.
                 GroupRow(
-                    label = "볼륨",
+                    label = "볼륨 증폭",
                     supporting = "패스스루 중에는 수신 기기에서 볼륨을 조절하세요",
                 )
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "볼륨",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "${volumePercent}%",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.widthIn(min = 44.dp),
-                            textAlign = TextAlign.End,
-                            maxLines = 1,
-                        )
-                        DalbitIconButton(
-                            icon = R.drawable.ic_restart,
-                            contentDescription = "볼륨 초기화",
-                            onClick = { onVolumePercentChange(100) },
-                            tint = MaterialTheme.colorScheme.secondary,
-                            iconSize = 18,
-                            enabled = volumePercent != 100,
-                        )
-                    }
-                    Slider(
-                        value = clampedVolume.toFloat(),
-                        onValueChange = { onVolumePercentChange(it.roundToInt()) },
-                        valueRange = 100f..200f,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(end = 12.dp),
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.onGlassPrimary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = colors.scrubberTrack,
-                        ),
-                    )
-                }
+                VolumeBoostRow(
+                    volumePercent = volumePercent,
+                    onVolumePercentChange = onVolumePercentChange,
+                )
             }
             GroupDivider()
             GroupRow(
@@ -303,6 +266,112 @@ fun AudioTabContent(
                         increaseLabel = "오디오 싱크 50밀리초 늦추기",
                     )
                 },
+            )
+        }
+    }
+}
+
+/**
+ * Software volume boost: the range starts at 100%, so the row says so, the track ends are labelled
+ * and the slider is a thin capsule with a round indigo thumb instead of the stock M3 bar.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VolumeBoostRow(
+    volumePercent: Int,
+    onVolumePercentChange: (Int) -> Unit,
+) {
+    val colors = DalbitTheme.colors
+    val primary = MaterialTheme.colorScheme.primary
+    val interaction = remember { MutableInteractionSource() }
+    val value = volumePercent.coerceIn(100, 200)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "볼륨 증폭",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "기본 100% · 최대 200%",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textTertiary,
+                )
+            }
+            Text(
+                text = "$value%",
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.widthIn(min = 44.dp),
+                textAlign = TextAlign.End,
+                maxLines = 1,
+            )
+            DalbitIconButton(
+                icon = R.drawable.ic_restart,
+                contentDescription = "볼륨 초기화",
+                onClick = { onVolumePercentChange(100) },
+                tint = MaterialTheme.colorScheme.secondary,
+                iconSize = 18,
+                enabled = value != 100,
+            )
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onVolumePercentChange(it.roundToInt()) },
+            valueRange = 100f..200f,
+            modifier = Modifier.fillMaxWidth(),
+            interactionSource = interaction,
+            colors = SliderDefaults.colors(
+                thumbColor = primary,
+                activeTrackColor = primary,
+                inactiveTrackColor = colors.scrubberTrack,
+            ),
+            thumb = {
+                Box(
+                    Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(primary),
+                )
+            },
+            track = { state ->
+                val fraction = ((state.value - 100f) / 100f).coerceIn(0f, 1f)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(colors.scrubberTrack),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(fraction)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(primary),
+                    )
+                }
+            },
+        )
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "100%",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum", fontSize = 11.sp),
+                color = colors.textTertiary,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "200%",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum", fontSize = 11.sp),
+                color = colors.textTertiary,
             )
         }
     }
@@ -418,14 +487,16 @@ fun SubtitlesTabContent(
                         decreaseLabel = "자막 크기 10퍼센트 줄이기",
                         increaseLabel = "자막 크기 10퍼센트 키우기",
                     )
-                    DalbitIconButton(
-                        icon = R.drawable.ic_restart,
-                        contentDescription = "자막 크기 초기화",
-                        onClick = { onSubtitleScaleChange(1.0) },
-                        tint = MaterialTheme.colorScheme.secondary,
-                        iconSize = 18,
-                        enabled = subtitleScale != 1.0,
-                    )
+                    // Only while scaled, so the size and sync steppers keep one right edge.
+                    if (subtitleScale != 1.0) {
+                        DalbitIconButton(
+                            icon = R.drawable.ic_restart,
+                            contentDescription = "자막 크기 초기화",
+                            onClick = { onSubtitleScaleChange(1.0) },
+                            tint = MaterialTheme.colorScheme.secondary,
+                            iconSize = 18,
+                        )
+                    }
                 },
             )
 
@@ -436,6 +507,16 @@ fun SubtitlesTabContent(
                     label = "인코딩",
                     value = encodingLabel(controls.encoding),
                     onClick = { encodingExpanded = !encodingExpanded },
+                    trailing = {
+                        Icon(
+                            painterResource(R.drawable.ic_expand_more),
+                            contentDescription = null,
+                            tint = DalbitTheme.colors.textTertiary,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(if (encodingExpanded) 180f else 0f),
+                        )
+                    },
                 )
                 if (encodingExpanded) {
                     encodingOptions.forEach { option ->
@@ -467,7 +548,7 @@ fun SubtitlesTabContent(
                 null
             },
         ) {
-            GroupRow(label = "자막 파일 열기", onClick = onOpenSubtitle)
+            GroupRow(label = "자막 파일 열기", onClick = onOpenSubtitle, showChevron = true)
             if (!subtitleFolderAccess) {
                 GroupDivider()
                 GroupRow(label = "자막 폴더 허용", onClick = onAllowSubtitleFolder)
@@ -486,6 +567,8 @@ fun InfoTabContent(
     /** Shows the same facts as a live panel over the video. */
     statsOverlayVisible: Boolean = false,
     onToggleStatsOverlay: (Boolean) -> Unit = {},
+    /** Maps a raw URI host to the user's server name; wired by the caller, empty leaves the host. */
+    serverNameFor: (String) -> String? = { null },
 ) {
     // The engine only reports stream facts on request; refresh while this tab is visible and the app is started.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -518,7 +601,7 @@ fun InfoTabContent(
         displayName?.takeIf { it.isNotBlank() }?.let {
             add(InfoEntry(label = "파일", value = it))
         }
-        formatMediaLocation(mediaUri, mediaInfo?.source)?.let {
+        formatMediaLocation(mediaUri, mediaInfo?.source, serverNameFor)?.let {
             add(InfoEntry(label = "위치", value = it))
         }
         mediaInfo?.let { info ->
@@ -688,7 +771,17 @@ private fun formatVideoCodec(raw: String): String = when (raw.trim().lowercase(L
     else -> raw.trim().uppercase(Locale.US)
 }
 
-private fun formatMediaLocation(mediaUri: String?, source: String?): String? {
+/** `0.75×` … `2.0×`: whole steps keep one decimal, fractional steps drop it, always with the unit. */
+internal fun speedLabel(speed: Double): String {
+    val text = if (speed == 1.0 || speed == 2.0) String.format(Locale.US, "%.1f", speed) else speed.toString()
+    return "$text×"
+}
+
+internal fun formatMediaLocation(
+    mediaUri: String?,
+    source: String?,
+    serverNameFor: (String) -> String? = { null },
+): String? {
     val fallback = source?.let { if (it == "로컬") "이 기기" else it }?.takeIf { it.isNotBlank() }
     if (mediaUri.isNullOrBlank()) return fallback
     val uri = runCatching { Uri.parse(mediaUri) }.getOrNull() ?: return fallback
@@ -696,8 +789,10 @@ private fun formatMediaLocation(mediaUri: String?, source: String?): String? {
         "content", "file" -> "이 기기"
         "smb", "dav", "davs", "http", "https" -> {
             val host = uri.host?.takeIf { it.isNotBlank() }
+            // The registered server name reads better than the raw address; fall back to the host.
+            val hostLabel = host?.let { serverNameFor(it)?.takeIf { name -> name.isNotBlank() } ?: it }
             val folder = uri.pathSegments.dropLast(1).filter { it.isNotBlank() }.joinToString("/")
-            listOfNotNull(host, folder.takeIf { it.isNotBlank() })
+            listOfNotNull(hostLabel, folder.takeIf { it.isNotBlank() })
                 .joinToString(" · ")
                 .ifBlank { fallback ?: "" }
                 .ifBlank { null }

@@ -63,7 +63,8 @@ class MacroDesignLogicTest {
         )
         val c1 = findFolderResumeCandidate(videos) { map1[it.name] }
         assertEquals("ep02.mkv", c1?.entry?.name)
-        assertEquals(2, c1?.watchedCount)
+        // Only the finished episode counts as watched; the started one does not.
+        assertEquals(1, c1?.completedCount)
         assertEquals(3, c1?.totalCount)
 
         val map2 = mapOf(
@@ -72,7 +73,7 @@ class MacroDesignLogicTest {
         )
         val c2 = findFolderResumeCandidate(videos) { map2[it.name] }
         assertEquals("ep03.mkv", c2?.entry?.name)
-        assertEquals(2, c2?.watchedCount)
+        assertEquals(2, c2?.completedCount)
         assertEquals(3, c2?.totalCount)
 
         val allDone = map2 + ("ep03.mkv" to RecentMedia("3", "u3", "ep03.mkv", 1400.0, 1400.0, completed = true, updatedAt = 30L))

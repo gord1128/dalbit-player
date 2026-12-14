@@ -160,10 +160,10 @@ fun PlaylistChaptersDrawer(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = when {
-                                    availableTabs.size > 1 -> "목록"
-                                    activeTab == PlaylistDrawerTab.Episodes -> "회차 목록"
-                                    else -> "챕터"
+                                text = when (activeTab) {
+                                    PlaylistDrawerTab.Episodes -> "회차 목록 · ${playlist.items.size}화"
+                                    PlaylistDrawerTab.Chapters -> "챕터"
+                                    null -> "목록"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -294,7 +294,7 @@ private fun EpisodeListContent(
                 current -> "재생 중"
                 entry == null -> null
                 entry.completed -> "다 봄"
-                entry.positionSeconds >= 1.0 -> ControlCapsule.formatTime(entry.positionSeconds)
+                entry.positionSeconds >= 1.0 -> "${ControlCapsule.formatTime(entry.positionSeconds)}까지"
                 else -> null
             }
             DrawerListRow(

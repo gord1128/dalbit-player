@@ -105,6 +105,8 @@ fun QuickInspectorDrawer(
     spdifOutput: () -> Boolean = { false },
     statsOverlayVisible: Boolean = false,
     onToggleStatsOverlay: (Boolean) -> Unit = {},
+    /** Maps the media URI host to the user's server name for the 정보 tab; empty leaves the host. */
+    serverNameFor: (String) -> String? = { null },
     selectedTab: InspectorTab? = null,
     onSelectTab: ((InspectorTab) -> Unit)? = null,
 ) {
@@ -262,6 +264,7 @@ fun QuickInspectorDrawer(
                                 onRefreshMediaInfo = onRefreshMediaInfo,
                                 statsOverlayVisible = statsOverlayVisible,
                                 onToggleStatsOverlay = onToggleStatsOverlay,
+                                serverNameFor = serverNameFor,
                             )
                         }
                     }

@@ -162,7 +162,7 @@ private fun Pill(
     }
 }
 
-/** The one primary action on a surface: off-white button (pure white glares in a dark room). */
+/** The one primary action on a surface: Phase Indigo fill, never a glaring white pill. */
 @Composable
 fun PrimaryPillButton(
     text: String,
@@ -171,7 +171,7 @@ fun PrimaryPillButton(
     @DrawableRes leadingIcon: Int? = null,
     enabled: Boolean = true,
 ) = Pill(
-    text, onClick, MaterialTheme.colorScheme.inverseSurface, MaterialTheme.colorScheme.inverseOnSurface,
+    text, onClick, DalbitTheme.colors.primaryAction, DalbitTheme.colors.onPrimaryAction,
     modifier, leadingIcon, enabled,
 )
 
@@ -286,6 +286,18 @@ fun DalbitIconButton(
     }
 }
 
+/** Fill of the selected segment chip: indigo container in dark, plain white chip in light. */
+@Composable
+internal fun segmentSelectedFill(): Color =
+    if (DalbitTheme.colors.isDark) MaterialTheme.colorScheme.primaryContainer
+    else MaterialTheme.colorScheme.surfaceContainer
+
+/** Label/icon color on a selected segment chip. */
+@Composable
+internal fun segmentSelectedContent(): Color =
+    if (DalbitTheme.colors.isDark) MaterialTheme.colorScheme.onPrimaryContainer
+    else MaterialTheme.colorScheme.primary
+
 /** The one selection control: font-scale-safe track inside a 48 dp touch target, refracting ambient glass when present. */
 @Composable
 fun <T> SegmentedChoice(
@@ -309,7 +321,7 @@ fun <T> SegmentedChoice(
                 .liquidGlass(
                     backdrop = backdrop,
                     shape = SegmentedTrackShape,
-                    tint = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (backdrop != null) 0.78f else 1f),
+                    tint = DalbitTheme.colors.segmentedTrack.copy(alpha = if (backdrop != null) 0.78f else 1f),
                     blurRadius = 16.dp,
                     refractionHeight = 6.dp,
                     refractionAmount = 12.dp,
@@ -340,7 +352,7 @@ fun <T> SegmentedChoice(
                             .heightIn(min = 28.dp)
                             .clip(SegmentedActiveShape)
                             .then(
-                                if (isSelected) Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                                if (isSelected) Modifier.background(segmentSelectedFill())
                                 else Modifier,
                             )
                             .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -348,7 +360,7 @@ fun <T> SegmentedChoice(
                     ) {
                         Text(
                             label(option),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isSelected) segmentSelectedContent() else MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
@@ -416,8 +428,9 @@ fun GroupDivider(modifier: Modifier = Modifier) {
 /**
  * One row of a [GroupedSection]: label (and optional supporting line) on the left; on the right a
  * value, an accent check when [selected], or a custom [trailing] control. The whole row is the
- * touch target when [onClick] is set — no chevrons. Pass [selected] only for choice rows; action
- * rows leave it null so TalkBack does not announce a selection state.
+ * touch target when [onClick] is set. Pass [selected] only for choice rows; action rows leave it
+ * null so TalkBack does not announce a selection state. Set [showChevron] for rows that push a
+ * screen or leave the app, so they read as navigation rather than a plain action.
  */
 @Composable
 fun GroupRow(
@@ -429,6 +442,7 @@ fun GroupRow(
     labelColor: Color = MaterialTheme.colorScheme.onSurface,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
+    showChevron: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -474,6 +488,15 @@ fun GroupRow(
                 modifier = Modifier.size(20.dp),
             )
         }
+        if (showChevron) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = DalbitTheme.colors.textTertiary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 
@@ -508,8 +531,8 @@ fun GroupSwitchRow(
                 onCheckedChange = null,
                 enabled = enabled,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                    checkedThumbColor = DalbitTheme.colors.onPrimaryAction,
+                    checkedTrackColor = DalbitTheme.colors.primaryAction,
                     checkedBorderColor = Color.Transparent,
                     uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,

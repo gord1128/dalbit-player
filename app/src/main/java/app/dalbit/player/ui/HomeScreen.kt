@@ -37,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
-import android.net.Uri
 import app.dalbit.player.R
 import app.dalbit.player.data.FolderPin
 import app.dalbit.player.data.SmbServer
@@ -68,6 +67,8 @@ import app.dalbit.player.ui.components.SecondaryPillButton
 import app.dalbit.player.ui.components.SkipButton
 import app.dalbit.player.ui.components.dalbitFocusRing
 import app.dalbit.player.ui.library.displayMediaTitle
+import app.dalbit.player.ui.library.locationLabel
+import app.dalbit.player.ui.library.parseMediaDisplay
 import app.dalbit.player.ui.gestures.PlayerGestureOverlay
 import app.dalbit.player.ui.gestures.handleKeyEvent
 import app.dalbit.player.ui.gestures.isStatsChord
@@ -459,6 +460,12 @@ fun HomeScreen(
         if (mediaKey != null) {
             val displayName = ready?.displayName ?: ended?.displayName
             val mediaUri = ready?.uri ?: ended?.uri
+            val titleLines = remember(displayName, mediaUri, nasServers) {
+                playerTitleLines(
+                    rawName = displayName.orEmpty(),
+                    location = locationLabel(mediaUri?.toString().orEmpty(), nasServers),
+                )
+            }
             val skip = skipPrompt
             // The offer fades out after eight seconds; showing the controls during the opening brings
             // it back. Re-entering the opening (seeking back into it) starts a fresh offer.
@@ -595,7 +602,7 @@ fun HomeScreen(
                         Spacer(Modifier.width(4.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = displayName.orEmpty(),
+                                text = titleLines.title,
                                 color = DalbitTheme.colors.onGlassPrimary,
                                 style = MaterialTheme.typography.titleSmall.copy(
                                     fontSize = 15.sp,
@@ -605,7 +612,7 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = playerLocationLabel(mediaUri, nasServers),
+                                text = titleLines.subtitle,
                                 color = DalbitTheme.colors.onGlassSecondary,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
@@ -621,18 +628,6 @@ fun HomeScreen(
                             ShaderPreset.None -> null
                             ShaderPreset.FSR -> "FSR"
                             ShaderPreset.Anime4K -> "Anime4K"
-                        }
-                        if (hasPlaylistDrawer) {
-                            DalbitIconButton(
-                                icon = R.drawable.ic_playlist,
-                                contentDescription = "회차 및 챕터 목록",
-                                onClick = {
-                                    interact()
-                                    inspectorOpen = false
-                                    playlistOpen = !playlistOpen
-                                },
-                                tint = DalbitTheme.colors.onGlassPrimary,
-                            )
                         }
                         if (speedLabel != null || shaderLabel != null) {
                             val statusText = listOfNotNull(speedLabel, shaderLabel).joinToString(" · ")
@@ -657,19 +652,31 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .heightIn(min = 30.dp)
                                         .clip(RoundedCornerShape(15.dp))
-                                        .background(DalbitTheme.colors.glassChip)
+                                        .background(Color(0x4D0C0C0E))
                                         .border(1.dp, DalbitTheme.colors.glassBorder, RoundedCornerShape(15.dp))
                                         .padding(horizontal = 10.dp, vertical = 5.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         text = statusText,
-                                        color = DalbitTheme.colors.onGlassPrimary,
+                                        color = DalbitTheme.colors.onGlassSecondary,
                                         style = TimecodeStyle,
                                         maxLines = 1,
                                     )
                                 }
                             }
+                        }
+                        if (hasPlaylistDrawer) {
+                            DalbitIconButton(
+                                icon = R.drawable.ic_playlist,
+                                contentDescription = "회차 및 챕터 목록",
+                                onClick = {
+                                    interact()
+                                    inspectorOpen = false
+                                    playlistOpen = !playlistOpen
+                                },
+                                tint = DalbitTheme.colors.onGlassPrimary,
+                            )
                         }
                         if (onEnterPip != null) {
                             DalbitIconButton(
@@ -828,6 +835,7 @@ fun HomeScreen(
             )
 
             if (!inPip && !locked) app.dalbit.player.ui.components.QuickInspectorDrawer(
+                serverNameFor = { host -> nasServers.firstOrNull { it.host.equals(host, ignoreCase = true) }?.name },
                 currentFit = options.fit,
                 onSelectFit = onSelectFit,
                 isOpen = inspectorOpen,
@@ -916,6 +924,7 @@ fun HomeScreen(
                     onRemoveServer = { deletingServer = it },
                     serverLabel = { it.locationLabel() },
                     pins = nasPins,
+                    currentFolderPath = nasBrowser?.path,
                     onOpenPin = { pin ->
                         settingsOpen = false
                         onNasOpenPin(pin.serverId, pin.path)
@@ -1074,23 +1083,36 @@ fun HomeScreen(
     }
 }
 
+/** Two top-bar lines: the series or movie title, then episode context or the media location. */
+internal data class PlayerTitle(val title: String, val subtitle: String)
+
+private val EpisodeCodePattern = Regex(
+    "^(S\\d{1,2}E\\d{1,3}|E\\d{1,3}|EP\\s*\\d{1,3}|\\d{1,3}화|\\d{1,3})$",
+    RegexOption.IGNORE_CASE,
+)
+
 /**
- * Second line of the player title: the server name and the folder above the file for a network
- * video, "이 기기" for local media. A URI that is not a network folder stays local.
+ * Puts the episode code first, as the top bar reads it: "Season 01 (2025) · S01E02" becomes
+ * "S01E02 · Season 01 (2025)". A label without an episode code is returned unchanged.
  */
-private fun playerLocationLabel(uri: Uri?, servers: List<SmbServer>): String {
-    val scheme = uri?.scheme?.lowercase()
-    if (uri == null || scheme !in setOf("smb", "dav", "davs")) return "이 기기"
-    val host = uri.host?.removePrefix("[")?.removeSuffix("]") ?: return "이 기기"
-    val server = servers.firstOrNull { it.host.removePrefix("[").removeSuffix("]").equals(host, ignoreCase = true) }
-    val name = server?.name ?: host
-    val shareDepth = server?.share?.split('/')?.count { it.isNotEmpty() }
-        ?: if (scheme == "smb") 1 else 0
-    val parent = uri.pathSegments.orEmpty()
-        .drop(shareDepth)
-        .dropLast(1)
-        .filter { it.isNotEmpty() }
-    return if (parent.isEmpty()) name else "$name · ${parent.joinToString("/")}"
+internal fun episodeFirstLabel(label: String): String {
+    val parts = label.split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.size < 2) return parts.joinToString(" · ")
+    val episodeIndex = parts.indexOfFirst { EpisodeCodePattern.matches(it) }
+    if (episodeIndex <= 0) return parts.joinToString(" · ")
+    val rest = parts.filterIndexed { index, _ -> index != episodeIndex }
+    return (listOf(parts[episodeIndex]) + rest).joinToString(" · ")
+}
+
+/**
+ * Title lines for the player top bar, parsed the same way as library cards: the series/movie title
+ * first, then the episode (code before season) or the media location. Raw file names and folder
+ * paths stay in the info tab.
+ */
+internal fun playerTitleLines(rawName: String, location: String): PlayerTitle {
+    val parsed = parseMediaDisplay(rawName, location)
+    val episode = parsed.episodeLabel?.let(::episodeFirstLabel)
+    return PlayerTitle(parsed.primaryTitle, episode ?: location)
 }
 
 @Composable

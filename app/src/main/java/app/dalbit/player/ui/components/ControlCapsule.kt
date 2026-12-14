@@ -60,7 +60,7 @@ object ControlCapsule {
     }
 }
 
-private val CapsuleShape = RoundedCornerShape(14.dp)
+private val CapsuleShape = RoundedCornerShape(18.dp)
 
 /**
  * Playback panel: either a centered floating IINA glass capsule or a full-width docked darkroom
@@ -374,8 +374,8 @@ private fun SeekStep(icon: Painter, contentDescription: String, onClick: () -> U
 }
 
 /**
- * Subtitles toggle; a 4 dp dot under the icon marks the enabled state. The icon keeps the shared
- * 24 dp centre line of every capsule icon and the dot hangs below it, so toggling never shifts.
+ * Subtitles toggle; a 4 dp ivory dot under the icon marks the enabled state. The icon keeps the
+ * shared 24 dp centre line of every capsule icon and the dot hangs below it, so toggling never shifts.
  */
 @Composable
 private fun SubtitlesButton(enabled: Boolean, onClick: () -> Unit, onLongClick: () -> Unit = {}) {
@@ -395,17 +395,16 @@ private fun SubtitlesButton(enabled: Boolean, onClick: () -> Unit, onLongClick: 
         Icon(
             painter = painterResource(R.drawable.ic_closed_caption),
             contentDescription = if (enabled) "자막 끄기" else "자막 켜기",
-            tint = DalbitTheme.colors.onGlassPrimary,
+            tint = DalbitTheme.colors.onGlassSecondary,
             modifier = Modifier.size(24.dp),
         )
         if (enabled) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 4.dp)
-                    .width(14.dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .padding(bottom = 5.dp)
+                    .size(4.dp)
+                    .clip(CircleShape)
                     .background(DalbitTheme.colors.videoProgressActive)
             )
         }
@@ -431,13 +430,13 @@ private fun FitButton(fitLabel: String, onClick: () -> Unit, onLongClick: () -> 
         Icon(
             painter = painterResource(R.drawable.ic_fit_screen),
             contentDescription = "화면 맞춤 · $fitLabel",
-            tint = DalbitTheme.colors.onGlassPrimary,
+            tint = DalbitTheme.colors.onGlassSecondary,
             modifier = Modifier.size(24.dp),
         )
     }
 }
 
-/** 48 dp touch target for a single glass icon action (lock, fit, inspector). */
+/** 48 dp touch target for a single secondary glass icon action (lock, inspector). */
 @Composable
 private fun IconAction(icon: Painter, contentDescription: String, onClick: () -> Unit) {
     Box(
@@ -451,7 +450,7 @@ private fun IconAction(icon: Painter, contentDescription: String, onClick: () ->
         Icon(
             painter = icon,
             contentDescription = contentDescription,
-            tint = DalbitTheme.colors.onGlassPrimary,
+            tint = DalbitTheme.colors.onGlassSecondary,
             modifier = Modifier.size(24.dp),
         )
     }
