@@ -173,7 +173,7 @@ internal fun SettingsPane(
             GroupDivider()
             GroupSwitchRow(
                 label = "패스스루",
-                supporting = "동글·리시버로 AC-3/DTS를 그대로 보냅니다. 볼륨 증폭은 꺼집니다",
+                supporting = passthroughSupporting(settings.audioPassthrough, settings.passthroughAvailable),
                 checked = settings.audioPassthrough,
                 onCheckedChange = settings.onToggleAudioPassthrough,
             )
