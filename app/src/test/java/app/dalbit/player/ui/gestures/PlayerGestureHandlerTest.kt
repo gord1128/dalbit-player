@@ -139,4 +139,27 @@ class PlayerGestureHandlerTest {
         assertTrue(handleKeyEvent(Key.I, onToggleInspector = { inspector++ }, shiftPressed = true))
         assertEquals(1, inspector)
     }
+
+    @Test
+    fun testThreeFingerTapNeedsAThirdFinger() {
+        // Fingers that land 1 -> 2 and lift 2 -> 1 are a pinch, never a tap, however still.
+        assertFalse(isThreeFingerTap(threeFingers = false, elapsedMs = 80L, travelPx = 0f, touchSlopPx = 8f))
+    }
+
+    @Test
+    fun testThreeFingerTapAcceptsShortStillGesture() {
+        // 0 -> 1 -> 2 -> 3 -> 2 -> 1 -> 0: the third finger landed, so the gesture stays three-finger
+        // until the last finger lifts, and the elapsed time is measured from the multi-touch start.
+        assertTrue(isThreeFingerTap(threeFingers = true, elapsedMs = 120L, travelPx = 4f, touchSlopPx = 8f))
+    }
+
+    @Test
+    fun testThreeFingerTapRejectsSlowOrTravelledGesture() {
+        // Exactly at the time and 2×slop limits still counts.
+        assertTrue(isThreeFingerTap(threeFingers = true, elapsedMs = THREE_FINGER_TAP_MS, travelPx = 16f, touchSlopPx = 8f))
+        assertFalse(isThreeFingerTap(threeFingers = true, elapsedMs = THREE_FINGER_TAP_MS + 1, travelPx = 0f, touchSlopPx = 8f))
+        assertFalse(isThreeFingerTap(threeFingers = true, elapsedMs = 120L, travelPx = 16.5f, touchSlopPx = 8f))
+        // A long pinch that ended with three fingers down is not a tap.
+        assertFalse(isThreeFingerTap(threeFingers = true, elapsedMs = 900L, travelPx = 0f, touchSlopPx = 8f))
+    }
 }

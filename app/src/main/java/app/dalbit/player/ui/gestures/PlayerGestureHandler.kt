@@ -169,8 +169,25 @@ private enum class DragAxis { NONE, VERTICAL, HORIZONTAL, PAN }
 
 /** Gesture rate limit for mpv option writes; the last value of every gesture is always sent. */
 private const val TRANSFORM_PUSH_INTERVAL_MS = 33L
-private const val THREE_FINGER_TAP_MS = 300L
+internal const val THREE_FINGER_TAP_MS = 300L
 private const val TAP_SUPPRESS_MS = 400L
+
+/** Travel allowed for a three-finger tap, in touch slops. */
+internal const val THREE_FINGER_TAP_TRAVEL_SLOP_FACTOR = 2f
+
+/**
+ * Whether a finished multi-touch gesture was a three-finger tap: it must have seen three fingers
+ * down, last no longer than [THREE_FINGER_TAP_MS], and stay within
+ * [THREE_FINGER_TAP_TRAVEL_SLOP_FACTOR]×[touchSlopPx] of travel.
+ */
+fun isThreeFingerTap(
+    threeFingers: Boolean,
+    elapsedMs: Long,
+    travelPx: Float,
+    touchSlopPx: Float,
+): Boolean = threeFingers &&
+    elapsedMs in 0..THREE_FINGER_TAP_MS &&
+    travelPx <= touchSlopPx * THREE_FINGER_TAP_TRAVEL_SLOP_FACTOR
 
 @Composable
 fun PlayerGestureOverlay(
@@ -184,6 +201,8 @@ fun PlayerGestureOverlay(
     /** Read when a volume drag starts, so the drag never jumps from a stale value. */
     currentVolume: () -> Float,
     modifier: Modifier = Modifier,
+    /** Whether the player controls are on screen; the reset chip only shows while they are. */
+    controlsVisible: Boolean = true,
     /** Pinch zoom and pan already applied to the video (1.0 = no zoom). */
     videoTransform: VideoTransform = VideoTransform(),
     /** On-screen video rect (px) at zoom 1.0; null keeps the pinch centered and the pan pinned. */
@@ -296,6 +315,8 @@ fun PlayerGestureOverlay(
                         var pinchBaseHeight = 0f
                         var pinchScaleNow = 1f
                         var pinchPanNow = Offset.Zero
+                        // True once this pinch has written at least one transform through.
+                        var pinchApplied = false
                         var lastPushAt = 0L
 
                         fun now() = System.nanoTime() / 1_000_000L
@@ -303,8 +324,21 @@ fun PlayerGestureOverlay(
                         fun endPinch() {
                             if (!pinching) return
                             pinching = false
+                            pinchApplied = false
                             latestTransformChange(pinchScaleNow, pinchPanNow.x, pinchPanNow.y)
                             pinchHudScale = null
+                        }
+
+                        /**
+                         * A third finger makes the gesture a three-finger gesture: drop the pinch and
+                         * put back the transform it started from, so a tap never leaves zoom applied.
+                         */
+                        fun abortPinch() {
+                            if (!pinching) return
+                            pinching = false
+                            pinchHudScale = null
+                            if (pinchApplied) latestTransformChange(pinchStartScale, pinchStartPan.x, pinchStartPan.y)
+                            pinchApplied = false
                         }
 
                         fun pushPinch(scale: Float, pan: Offset, force: Boolean) {
@@ -315,6 +349,7 @@ fun PlayerGestureOverlay(
                             lastPushAt = stamp
                             // The HUD follows the same 30 Hz rhythm, so the chip does not thrash composition.
                             pinchHudScale = scale
+                            pinchApplied = true
                             latestTransformChange(scale, pan.x, pan.y)
                         }
 
@@ -350,6 +385,7 @@ fun PlayerGestureOverlay(
                                 pinchBaseWidth = (area?.first ?: 0).toFloat()
                                 pinchBaseHeight = (area?.second ?: 0).toFloat()
                                 pinching = pinchStartSpan > 0f
+                                pinchApplied = false
                                 lastPushAt = 0L
                                 pinchScaleNow = pinchStartScale
                                 pinchPanNow = pinchStartPan
@@ -404,9 +440,8 @@ fun PlayerGestureOverlay(
                                 if (pinching) endPinch()
                                 if (axis == DragAxis.PAN) latestTransformChange(panScale, panNow.x, panNow.y)
                                 if (axis == DragAxis.HORIZONTAL && seekDelta != 0.0) latestSeekRelative(seekDelta)
-                                if (starts != null && threeFingers &&
-                                    now() - multiStartedAt <= THREE_FINGER_TAP_MS &&
-                                    multiTravel <= touchSlop * 2
+                                if (starts != null &&
+                                    isThreeFingerTap(threeFingers, now() - multiStartedAt, multiTravel, touchSlop)
                                 ) {
                                     latestThreeFingerTap()
                                 }
@@ -422,6 +457,8 @@ fun PlayerGestureOverlay(
                                 if (pressed.size >= 3 && !threeFingers) {
                                     threeFingers = true
                                     tapSuppressedUntil = now() + TAP_SUPPRESS_MS
+                                    // No zoom for a three-finger gesture, and no pan when fingers lift.
+                                    abortPinch()
                                 }
                                 if (pinching) {
                                     if (pressed.size >= 2) {
@@ -609,11 +646,11 @@ fun PlayerGestureOverlay(
                 }
             }
 
-            // Zoom feedback: the live scale while pinching, a tap-to-reset chip while zoomed in.
+            // Zoom feedback: the live scale while pinching.
             val liveScale = pinchHudScale
             val zoomed = videoTransform.scale > 1.01f
             AnimatedVisibility(
-                visible = liveScale != null || (zoomed && activeHud == HudType.NONE),
+                visible = liveScale != null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -621,11 +658,24 @@ fun PlayerGestureOverlay(
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                     .padding(top = 32.dp)
             ) {
-                if (liveScale != null) {
-                    ZoomChip(text = formatZoomLabel(liveScale))
-                } else {
-                    ZoomChip(text = "원래대로", onClick = { latestResetTransform() })
-                }
+                if (liveScale != null) ZoomChip(text = formatZoomLabel(liveScale))
+            }
+            // Reset chip: only while the controls are up, below the top bar (inset + 14 dp + 48 dp
+            // button) so it never covers the back button or the file title.
+            AnimatedVisibility(
+                visible = zoomed && liveScale == null && controlsVisible && activeHud == HudType.NONE,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = 70.dp)
+            ) {
+                ZoomChip(
+                    text = "원래대로",
+                    onClick = { latestResetTransform() },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
             }
         }
     }
@@ -656,10 +706,10 @@ private fun HudPercent(level: Float, style: androidx.compose.ui.text.TextStyle) 
 
 /** Small glass chip: pinch scale, or the "원래대로" reset while the video stays zoomed. */
 @Composable
-private fun ZoomChip(text: String, onClick: (() -> Unit)? = null) {
+private fun ZoomChip(text: String, onClick: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(18.dp)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = 36.dp)
             .clip(shape)
             .background(DalbitTheme.colors.glassChip)

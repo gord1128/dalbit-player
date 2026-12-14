@@ -49,6 +49,8 @@ class PlayerViewModel(
     /** Identifies the same file across URIs (MediaKeys); the default keeps the URI itself. */
     private val mediaKey: (Uri) -> String = { it.toString() },
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    /** Whether the current audio output takes AC-3/DTS bitstreams; speakers and Bluetooth do not. */
+    private val passthroughSupported: () -> Boolean = { false },
 ) : ViewModel() {
     private companion object {
         /** Resume point and recent-list progress are saved this often while playing (crash safety). */
@@ -91,8 +93,9 @@ class PlayerViewModel(
             audioFocus.onUserPaused()
             val statusBeforePause = controller.playbackStatus()
             if (statusBeforePause == PlaybackStatus.Playing || statusBeforePause == PlaybackStatus.Paused) {
-                // Covers leaving from PiP; when leaving full screen, onPause already took this frame.
-                if (hiddenCapturePosition != mutableTimeline.value.positionSeconds) captureThumbnail()
+                // Covers leaving from PiP. After onPause took its frame the surface may already be gone,
+                // so a later position is not worth a capture that can only fail.
+                if (hiddenCapturePosition == null) captureThumbnail()
                 persistProgress()
             }
             hiddenCapturePosition = null
@@ -225,6 +228,11 @@ class PlayerViewModel(
     private val mutableDefaultFit = MutableStateFlow(preferences?.defaultFit ?: VideoFit.Fit)
     /** Session-only: a new file always starts without looping. */
     private val mutableLoopFile = MutableStateFlow(false)
+    private val mutablePassthroughAvailable = MutableStateFlow(false)
+    /** False while the output (speaker, Bluetooth) cannot take bitstreams, so passthrough is held off. */
+    val passthroughAvailable: StateFlow<Boolean> = mutablePassthroughAvailable.asStateFlow()
+    /** audio-spdif value mpv has; null until set for the current engine/file. */
+    private var appliedSpdif: String? = null
     val hardwareDecoding: StateFlow<Boolean> = mutableHardwareDecoding.asStateFlow()
     val audioPassthrough: StateFlow<Boolean> = mutableAudioPassthrough.asStateFlow()
     val preferredAudioLanguage: StateFlow<AudioLanguage> = mutablePreferredAudioLanguage.asStateFlow()
@@ -289,17 +297,32 @@ class PlayerViewModel(
     fun setAudioPassthrough(enabled: Boolean) {
         mutableAudioPassthrough.value = enabled
         preferences?.audioPassthrough = enabled
-        if (!isPlayable()) return
-        if (!controller.setOption("audio-spdif", if (enabled) AUDIO_SPDIF_CODECS else "")) {
-            mutableControlError.value = "패스스루를 바꿀 수 없습니다"
+        applyPassthrough()
+    }
+
+    /** An output was plugged or unplugged: passthrough follows what the new output can take. */
+    fun onAudioOutputsChanged() = applyPassthrough()
+
+    /**
+     * Sends bitstreams only when the setting is on AND the output takes them: on a speaker the
+     * audiotrack output never opens and playback stalls at 0:00.
+     */
+    private fun applyPassthrough() {
+        val available = passthroughSupported()
+        mutablePassthroughAvailable.value = available
+        val spdif = if (mutableAudioPassthrough.value && available) AUDIO_SPDIF_CODECS else ""
+        if (spdif == appliedSpdif && isPlayable()) return
+        if (!controller.setOption("audio-spdif", spdif)) {
+            if (isPlayable()) mutableControlError.value = "패스스루를 바꿀 수 없습니다"
             return
         }
+        val changed = appliedSpdif != null && appliedSpdif != spdif
+        appliedSpdif = spdif
+        if (!changed || !isPlayable()) return
         // The output has to reopen for the new bitstream mode; reselecting the current track does that.
-        val aid = tracks.value.firstOrNull { it.type == "audio" && it.selected }?.id
-        if (isPlayable() && aid != null) {
-            if (!controller.selectTrack("audio", aid)) mutableControlError.value = "오디오 트랙을 다시 열 수 없습니다"
-            else subtitles.refreshTracks()
-        }
+        val aid = tracks.value.firstOrNull { it.type == "audio" && it.selected }?.id ?: return
+        if (!controller.selectTrack("audio", aid)) mutableControlError.value = "오디오 트랙을 다시 열 수 없습니다"
+        else subtitles.refreshTracks()
     }
 
     /** Affects the next file load only; the current file keeps its track. */
@@ -366,10 +389,14 @@ class PlayerViewModel(
     private fun applyHardwareDecoding(enabled: Boolean): Boolean =
         controller.setOption("hwdec", if (enabled) "mediacodec-copy" else "no")
 
-    /** Pushes the persisted engine options to mpv; re-run when a file becomes playable. */
+    /**
+     * Pushes the persisted engine options to mpv. Runs right before every load (alang and hwdec are
+     * read when a file opens; the controller holds them until the engine exists) and again once playable.
+     */
     private fun applyEnginePreferences() {
         applyHardwareDecoding(mutableHardwareDecoding.value)
-        controller.setOption("audio-spdif", if (mutableAudioPassthrough.value) AUDIO_SPDIF_CODECS else "")
+        appliedSpdif = null
+        applyPassthrough()
         controller.setOption("alang", mutablePreferredAudioLanguage.value.mpvValue)
         controller.setDebugLog(mutableDebugLog.value)
     }
@@ -669,8 +696,7 @@ class PlayerViewModel(
             return
         }
         pendingMedia = null
-        // alang is read when the file loads; the current file keeps its track.
-        controller.setOption("alang", mutablePreferredAudioLanguage.value.mpvValue)
+        applyEnginePreferences()
         controller.load(preparedUri ?: uri).fold(
             onSuccess = {
                 acceptedMedia = uri to displayName

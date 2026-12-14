@@ -30,6 +30,7 @@ import app.dalbit.player.playback.ShaderPreset
 import app.dalbit.player.playback.VideoFit
 import app.dalbit.player.ui.components.GroupDivider
 import app.dalbit.player.ui.components.SegmentedChoice
+import app.dalbit.player.ui.components.passthroughSupporting
 import app.dalbit.player.ui.components.GroupRow
 import app.dalbit.player.ui.components.GroupSwitchRow
 import app.dalbit.player.ui.components.GroupedSection
@@ -49,6 +50,8 @@ data class PlayerSettingsState(
     val defaultFit: VideoFit = VideoFit.Fit,
     val hardwareDecoding: Boolean = true,
     val audioPassthrough: Boolean = false,
+    /** False on speaker/Bluetooth output, where passthrough is held off. */
+    val passthroughAvailable: Boolean = true,
     val preferredAudioLanguage: AudioLanguage = AudioLanguage.Auto,
     val subtitleScale: Double = 1.0,
     val autoPlayNext: Boolean = false,

@@ -341,6 +341,8 @@ Java_app_dalbit_player_playback_NativeMpv_nativeInitialize(JNIEnv* env, jobject)
         "sid,secondary-sid,aid,volume,audio-delay,video-zoom,video-pan-x,video-pan-y");
     // Text subtitles sit low; HomeScreen lifts every subtitle above the controls with sub-pos.
     mpv_set_option_string(mpv, "sub-margin-y", "20");
+    // A secondary ASS track shows as plain text at the top instead of drawing over the primary.
+    mpv_set_option_string(mpv, "secondary-sub-ass-override", "strip");
     if (!surface_size.empty() &&
         mpv_set_option_string(mpv, "android-surface-size", surface_size.c_str()) < 0) {
         destroy(env);
@@ -469,7 +471,8 @@ Java_app_dalbit_player_playback_NativeMpv_nativeDeleteWatchLater(JNIEnv*, jobjec
 extern "C" JNIEXPORT jboolean JNICALL
 Java_app_dalbit_player_playback_NativeMpv_nativeScreenshot(JNIEnv* env, jobject, jstring path) {
     std::lock_guard<std::mutex> lock(mpv_mutex);
-    if (!initialized() || path == nullptr) return JNI_FALSE;
+    // Without a surface vo is null and mpv can only fail ("Taking screenshot failed").
+    if (!initialized() || path == nullptr || attached_surface == nullptr) return JNI_FALSE;
     const char* value = env->GetStringUTFChars(path, nullptr);
     if (value == nullptr) return JNI_FALSE;
     mpv_set_property_string(mpv, "screenshot-format", "png");

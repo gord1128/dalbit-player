@@ -86,6 +86,7 @@ fun QuickInspectorDrawer(
     hardwareDecoding: Boolean = true,
     onToggleHardwareDecoding: (Boolean) -> Unit = {},
     audioPassthrough: Boolean = false,
+    passthroughAvailable: Boolean = true,
     onToggleAudioPassthrough: (Boolean) -> Unit = {},
     loopFile: Boolean = false,
     onToggleLoopFile: (Boolean) -> Unit = {},
@@ -192,6 +193,7 @@ fun QuickInspectorDrawer(
                             volumePercent = volumePercent,
                             onVolumePercentChange = onVolumePercentChange,
                             passthroughEnabled = audioPassthrough,
+                            passthroughAvailable = passthroughAvailable,
                             onTogglePassthrough = onToggleAudioPassthrough,
                             spdifOutput = spdifOutput,
                         )

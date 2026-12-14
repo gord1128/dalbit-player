@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var updateViewModel: UpdateViewModel
     private lateinit var mediaSession: PlayerMediaSession
     private var hostToken = 0L
+    private var stopWatchingAudioOutputs: (() -> Unit)? = null
     /** True between onStart and onStop; the media session is active only while the app is visible. */
     private var hostStarted = false
     private var becomingNoisyReceiverRegistered = false
@@ -173,6 +174,7 @@ class MainActivity : ComponentActivity() {
         val sidecarCache = SidecarCache(File(cacheDir, "subtitles"), NativeMpv.fontsDirectory(appContext))
         val sidecars = LocalSidecars(appContext, sidecarCache)
         val smb = SmbPlaybackManager(servers, credentials, sidecarCache, clientFactory = DefaultRemoteClients)
+        val passthrough = app.dalbit.player.playback.PassthroughSupport(appContext)
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -199,6 +201,7 @@ class MainActivity : ComponentActivity() {
                             thumbnails = app.dalbit.player.playback.ThumbnailStore(File(appContext.cacheDir, "thumbs")),
                             preferences = app.dalbit.player.playback.PlayerPreferences(appContext),
                             mediaKey = { uri -> app.dalbit.player.data.MediaKeys.of(appContext, uri) },
+                            passthroughSupported = passthrough::isSupported,
                         )
                     }
                     modelClass.isAssignableFrom(NasViewModel::class.java) -> NasViewModel(servers, credentials, DefaultRemoteClients)
@@ -211,6 +214,7 @@ class MainActivity : ComponentActivity() {
         nasViewModel = ViewModelProvider(this, factory)[NasViewModel::class.java]
         updateViewModel = ViewModelProvider(this, factory)[UpdateViewModel::class.java]
         hostToken = viewModel.bindHost()
+        stopWatchingAudioOutputs = passthrough.watch(viewModel::onAudioOutputsChanged)
         mediaSession = PlayerMediaSession(this, mediaSessionCallbacks)
         inPip.value = isInPictureInPictureMode
         addOnPictureInPictureModeChangedListener { info ->
@@ -489,6 +493,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopWatchingAudioOutputs?.invoke()
         if (::mediaSession.isInitialized) mediaSession.close()
         viewModel.retireHost(hostToken)
         super.onDestroy()

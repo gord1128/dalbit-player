@@ -282,7 +282,8 @@ internal class SubtitleSession(
     private fun applySecondary(key: String): Boolean {
         if (key == "off" || key == "auto") return true
         val track = trackForKey(key)
-        if (track == null) return initialReady && (key.startsWith("id:") || externals.isNotEmpty())
+        // After the first batch is added a missing track will not appear (file gone): stop retrying.
+        if (track == null) return initialReady
         if (track.type != "sub" || track.isBitmapSubtitle()) return true
         if (mutableTracks.value.any { it.type == "sub" && it.selected && it.id == track.id }) return true
         // A refused selection is not retried: mpv will refuse it again.

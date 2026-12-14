@@ -37,6 +37,16 @@ class PlaybackLibraryTest {
     }
 
     @Test
+    fun `an explicit Fit survives a reload while the legacy implicit Fit follows the default`() {
+        val library = PlaybackLibrary(context)
+        library.save(RecentMedia(key = "content://v/fit", uri = "content://v/fit", name = "a.mkv",
+            settings = MediaSettings(fit = VideoFit.Fit)))
+        assertEquals(VideoFit.Fit, PlaybackLibrary(context).find("content://v/fit")!!.settings.fit)
+        library.save(RecentMedia(key = "content://v/none", uri = "content://v/none", name = "b.mkv"))
+        assertNull(PlaybackLibrary(context).find("content://v/none")!!.settings.fit)
+    }
+
+    @Test
     fun `save keeps only the 300 most recently updated records`() {
         val library = PlaybackLibrary(context)
         repeat(305) { index ->

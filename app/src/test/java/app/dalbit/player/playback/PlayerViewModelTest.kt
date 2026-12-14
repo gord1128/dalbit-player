@@ -134,6 +134,26 @@ class PlayerViewModelTest {
     }
 
     @Test
+    fun `passthrough stays off on outputs that cannot take bitstreams and follows a plugged receiver`() {
+        val controller = FakePlaybackController()
+        var receiver = false
+        val viewModel = PlayerViewModel(controller, passthroughSupported = { receiver })
+        play(viewModel, controller, video)
+
+        viewModel.setAudioPassthrough(true)
+        assertEquals("", controller.options["audio-spdif"])
+        assertEquals(false, viewModel.passthroughAvailable.value)
+
+        receiver = true
+        viewModel.onAudioOutputsChanged()
+        assertEquals("ac3,eac3,dts,dts-hd,truehd", controller.options["audio-spdif"])
+
+        receiver = false
+        viewModel.onAudioOutputsChanged()
+        assertEquals("", controller.options["audio-spdif"])
+    }
+
+    @Test
     fun `main settings changes with no file open are stored and applied at the next playback`() {
         val controller = FakePlaybackController()
         controller.properties["container-fps"] = "23.976"

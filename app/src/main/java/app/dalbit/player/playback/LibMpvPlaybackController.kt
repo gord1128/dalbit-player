@@ -7,6 +7,8 @@ internal class LibMpvPlaybackController(
     private val native: NativeMpvBridge = NativeMpv,
 ) : SurfacePlaybackController {
     private var initialized = false
+    /** Options set before the engine exists (app start, after destroy); applied right before the next load. */
+    private val pendingOptions = LinkedHashMap<String, String>()
     private var surfaceAttached = false
     override var surfaceStatus: SurfaceStatus = SurfaceStatus.Waiting
         private set
@@ -20,6 +22,9 @@ internal class LibMpvPlaybackController(
         // the controller's previous successful initialization.
         initialized = native.initialize()
         check(initialized) { "native engine unavailable" }
+        // alang and hwdec are read when the file opens, so they must reach mpv before load.
+        pendingOptions.forEach { (name, value) -> native.setOption(name, value) }
+        pendingOptions.clear()
         check(native.load(uri.toString())) { "native engine unavailable" }
     }
 
@@ -51,8 +56,11 @@ internal class LibMpvPlaybackController(
 
     override fun reloadSubtitle(id: Long): Boolean = initialized && native.reloadSubtitle(id)
 
-    override fun setOption(name: String, value: String): Boolean =
-        initialized && native.setOption(name, value)
+    override fun setOption(name: String, value: String): Boolean {
+        if (initialized) return native.setOption(name, value)
+        pendingOptions[name] = value
+        return true
+    }
 
     override fun saveWatchLater(): Boolean = initialized && native.saveWatchLater()
 

@@ -39,6 +39,7 @@ fun DalbitApp(
     val deband by viewModel.deband.collectAsState()
     val hardwareDecoding by viewModel.hardwareDecoding.collectAsState()
     val audioPassthrough by viewModel.audioPassthrough.collectAsState()
+    val passthroughAvailable by viewModel.passthroughAvailable.collectAsState()
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val defaultFit by viewModel.defaultFit.collectAsState()
     val autoPlayNext by viewModel.autoPlayNext.collectAsState()
@@ -177,6 +178,7 @@ fun DalbitApp(
                     defaultFit = defaultFit,
                     hardwareDecoding = hardwareDecoding,
                     audioPassthrough = audioPassthrough,
+                    passthroughAvailable = passthroughAvailable,
                     preferredAudioLanguage = preferredAudioLanguage,
                     subtitleScale = subtitleScale,
                     autoPlayNext = autoPlayNext,

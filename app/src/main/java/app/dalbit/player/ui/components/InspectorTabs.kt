@@ -191,6 +191,7 @@ fun AudioTabContent(
     volumePercent: Int,
     onVolumePercentChange: (Int) -> Unit,
     passthroughEnabled: Boolean = false,
+    passthroughAvailable: Boolean = true,
     onTogglePassthrough: (Boolean) -> Unit = {},
     /** Reads the engine's audio output format; cheap, polled while this tab is visible. */
     spdifOutput: () -> Boolean = { false },
@@ -231,7 +232,7 @@ fun AudioTabContent(
         GroupedSection(title = "재생") {
             GroupSwitchRow(
                 label = "패스스루",
-                supporting = "동글·리시버로 AC-3/DTS를 그대로 보냅니다. 볼륨 증폭은 꺼집니다",
+                supporting = passthroughSupporting(passthroughEnabled, passthroughAvailable),
                 checked = passthroughEnabled,
                 onCheckedChange = onTogglePassthrough,
             )
@@ -302,6 +303,11 @@ fun AudioTabContent(
         }
     }
 }
+
+/** Passthrough row note; on a speaker or Bluetooth the setting is kept but not used. */
+internal fun passthroughSupporting(enabled: Boolean, available: Boolean): String =
+    if (enabled && !available) "지금 출력(스피커·블루투스)은 지원하지 않아 일반 재생합니다. HDMI 리시버에 연결하면 켜집니다"
+    else "HDMI 리시버로 AC-3/DTS를 그대로 보냅니다. 볼륨 증폭은 꺼집니다"
 
 @Composable
 fun SubtitlesTabContent(

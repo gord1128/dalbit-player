@@ -147,6 +147,18 @@ class LibMpvPlaybackControllerTest {
         assertFalse(native.loadCalled)
     }
 
+    @Test
+    fun `options set before the engine exists reach it before the first file loads`() {
+        val native = FakeNativeMpv(initializeResult = true)
+        val controller = LibMpvPlaybackController(native)
+
+        assertTrue(controller.setOption("alang", "jpn,ja"))
+        assertTrue(native.options.isEmpty())
+        controller.load(Uri.parse("content://media/external/video/media/1"))
+
+        assertEquals(listOf("alang=jpn,ja", "load"), native.calls)
+    }
+
     private class FakeNativeMpv(
         private val initializeResult: Boolean,
         private val loseEngineOnDetach: Boolean = false,
@@ -155,6 +167,14 @@ class LibMpvPlaybackControllerTest {
     ) : NativeMpvBridge {
         var loadCalled = false
         var saveWatchLaterCalled = false
+        val options = mutableMapOf<String, String>()
+        val calls = mutableListOf<String>()
+
+        override fun setOption(name: String, value: String): Boolean {
+            options[name] = value
+            calls += "$name=$value"
+            return true
+        }
         private var engineReady = false
 
         override fun initialize(): Boolean {
@@ -164,6 +184,7 @@ class LibMpvPlaybackControllerTest {
 
         override fun load(uri: String): Boolean {
             loadCalled = true
+            calls += "load"
             return engineReady
         }
 
