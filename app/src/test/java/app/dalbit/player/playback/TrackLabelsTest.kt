@@ -86,6 +86,32 @@ class TrackLabelsTest {
     }
 
     @Test
+    fun `ordinary English filenames are not read as ISO codes`() {
+        assertNull(TrackLabels.languageFromFilename("No_Game_No_Life.srt"))
+        assertNull(TrackLabels.languageFromFilename("My_Dress-Up_Darling.srt"))
+        assertNull(TrackLabels.languageFromFilename("Is_It_Wrong.srt"))
+        assertNull(TrackLabels.languageFromFilename("To-Your-Eternity.srt"))
+        assertNull(TrackLabels.languageFromFilename("It.forced.srt"))
+        assertNull(TrackLabels.languageFromFilename("Dr.Stone.No-Sub.srt"))
+        assertNull(TrackLabels.languageFromFilename("/cache/subtitles/Dr.Stone.No-Sub.srt"))
+    }
+
+    @Test
+    fun `the basename carries the language suffix and region tags are accepted`() {
+        assertEquals("en", TrackLabels.languageFromFilename("/cache/subtitles/name.en.srt"))
+        assertEquals("pt", TrackLabels.languageFromFilename("name.pt-BR.srt"))
+        assertEquals("pt", TrackLabels.languageFromFilename("name.pt-br.srt"))
+        assertEquals("zh", TrackLabels.languageFromFilename("name.zh-Hant.srt"))
+    }
+
+    @Test
+    fun `release aliases also name tracks`() {
+        assertEquals("한국어", TrackLabels.koreanName("kr"))
+        assertEquals("일본어", TrackLabels.koreanName("jp"))
+        assertEquals("영어", TrackLabels.koreanName("ENG"))
+    }
+
+    @Test
     fun `codec and channel labels are friendly`() {
         assertEquals("AAC", TrackLabels.codecName("aac"))
         assertEquals("FLAC", TrackLabels.codecName("flac"))

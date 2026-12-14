@@ -4,6 +4,7 @@ import android.net.Uri
 import android.view.Surface
 import androidx.lifecycle.viewModelScope
 import app.dalbit.player.net.NETWORK_SCHEMES
+import app.dalbit.player.net.SmbMissingFileException
 import app.dalbit.player.net.SmbSetupException
 import app.dalbit.player.net.SmbStreamResult
 import app.dalbit.player.subtitles.SidecarFile
@@ -65,7 +66,7 @@ class PlayerViewModel(
         const val AUDIO_SPDIF_CODECS = "ac3,eac3,dts,dts-hd,truehd"
     }
 
-    private val subtitles = SubtitleSession(controller, library)
+    private val subtitles = SubtitleSession(controller, library, { mutablePreferredSubtitleLanguage.value })
 
     // Only generation/visibility markers survive recreation; no Activity or Surface is retained.
     private var hostGeneration = 0L
@@ -233,6 +234,8 @@ class PlayerViewModel(
     private val mutableHardwareDecoding = MutableStateFlow(preferences?.hardwareDecoding ?: true)
     private val mutableAudioPassthrough = MutableStateFlow(preferences?.audioPassthrough ?: false)
     private val mutablePreferredAudioLanguage = MutableStateFlow(preferences?.preferredAudioLanguage ?: AudioLanguage.Auto)
+    private val mutablePreferredSubtitleLanguage =
+        MutableStateFlow(preferences?.preferredSubtitleLanguage ?: SubtitleLanguagePreference.Auto)
     private val mutableAutoPlayNext = MutableStateFlow(preferences?.autoPlayNext ?: false)
     private val mutableDebugLog = MutableStateFlow(preferences?.debugLog ?: false)
     private val mutableDefaultFit = MutableStateFlow(preferences?.defaultFit ?: VideoFit.Fit)
@@ -257,6 +260,7 @@ class PlayerViewModel(
     val hardwareDecoding: StateFlow<Boolean> = mutableHardwareDecoding.asStateFlow()
     val audioPassthrough: StateFlow<Boolean> = mutableAudioPassthrough.asStateFlow()
     val preferredAudioLanguage: StateFlow<AudioLanguage> = mutablePreferredAudioLanguage.asStateFlow()
+    val preferredSubtitleLanguage: StateFlow<SubtitleLanguagePreference> = mutablePreferredSubtitleLanguage.asStateFlow()
     val autoPlayNext: StateFlow<Boolean> = mutableAutoPlayNext.asStateFlow()
     val debugLog: StateFlow<Boolean> = mutableDebugLog.asStateFlow()
     val defaultFit: StateFlow<VideoFit> = mutableDefaultFit.asStateFlow()
@@ -360,6 +364,13 @@ class PlayerViewModel(
         controller.setOption("alang", language.mpvValue)
     }
 
+    /** Affects the next file load only; the current file keeps its subtitle. */
+    fun setPreferredSubtitleLanguage(language: SubtitleLanguagePreference) {
+        mutablePreferredSubtitleLanguage.value = language
+        preferences?.preferredSubtitleLanguage = language
+        controller.setOption("slang", language.mpvValue)
+    }
+
     fun setAutoPlayNext(enabled: Boolean) {
         mutableAutoPlayNext.value = enabled
         preferences?.autoPlayNext = enabled
@@ -406,10 +417,12 @@ class PlayerViewModel(
     }
 
     /** Same key flips the direction; another key starts at its default. */
-    fun selectFolderSort(key: FolderSort) {
-        val next = mutableFolderSort.value.select(key)
-        mutableFolderSort.value = next
-        preferences?.folderSort = next
+    fun selectFolderSort(key: FolderSort) = setFolderSort(mutableFolderSort.value.select(key))
+
+    /** The folder screen computes [spec] from what it shows, which can differ from the saved key. */
+    fun setFolderSort(spec: FolderSortSpec) {
+        mutableFolderSort.value = spec
+        preferences?.folderSort = spec
     }
 
     /** Same key flips the direction; another key starts at its default. */
@@ -455,6 +468,7 @@ class PlayerViewModel(
         appliedSpdif = null
         applyPassthrough()
         controller.setOption("alang", mutablePreferredAudioLanguage.value.mpvValue)
+        controller.setOption("slang", mutablePreferredSubtitleLanguage.value.mpvValue)
         controller.setDebugLog(mutableDebugLog.value)
     }
 
@@ -535,10 +549,15 @@ class PlayerViewModel(
         val persistent = persistentAccess || uri.scheme in NETWORK_SCHEMES
         val keepOld = record != null && record.persistentAccess && !persistent
         currentPersistent = persistent
-        library?.update(key, uri.toString(), displayName) {
-            it.copy(uri = if (keepOld) it.uri else uri.toString(), name = displayName, persistentAccess = persistent || keepOld)
+        val isNetwork = uri.scheme in NETWORK_SCHEMES
+        // A network opening updates the record only after preparation found the file, so a failure
+        // leaves the list's order and timestamp untouched.
+        if (!isNetwork) {
+            library?.update(key, uri.toString(), displayName) {
+                it.copy(uri = if (keepOld) it.uri else uri.toString(), name = displayName, persistentAccess = persistent || keepOld)
+            }
+            publishRecent()
         }
-        publishRecent()
         subtitles.reset(key, uri, displayName)
         // IO work only sees snapshots of this video's memory, never the live main-thread state.
         val charsets = subtitles.charsetSnapshot()
@@ -577,17 +596,68 @@ class PlayerViewModel(
                     if (generation != mediaGeneration) return@launch
                     val picked = importPicks(picks, charsets)
                     if (generation != mediaGeneration) return@launch
+                    var mediaUri = uri
+                    var mediaName = displayName
+                    var mediaRecordKey = key
+                    // The file was renamed or moved: carry the history entry and its thumbnail to the new path.
+                    val resolved = result.resolvedUri
+                    if (resolved != null && resolved.toString() != uri.toString()) {
+                        val newName = resolved.lastPathSegment ?: displayName
+                        val newKey = mediaKey(resolved)
+                        if (newKey != key) {
+                            // Done without suspending so a newer opening can never skip the migration
+                            // after the thumbnail already moved.
+                            val oldThumbnail = library?.find(key)?.thumbnailPath
+                            val existing = library?.find(newKey)
+                            // migrateKey keeps a new-path entry that has progress, and its own thumbnail.
+                            val keepsExisting = existing != null && (existing.positionSeconds > 0 || existing.completed)
+                            val rekeyed = if (keepsExisting && existing?.thumbnailPath != null) {
+                                thumbnails?.remove(oldThumbnail)
+                                null
+                            } else {
+                                thumbnails?.rekey(oldThumbnail, newKey)
+                            }
+                            library?.migrateKey(key, newKey, resolved.toString(), newName, rekeyed)
+                            mutableOptions.value = mutableOptions.value.copy(
+                                fit = library?.find(newKey)?.settings?.fit ?: preferences?.defaultFit ?: VideoFit.Fit,
+                            )
+                            currentKey = newKey
+                            subtitles.reset(newKey, resolved, newName)
+                            pendingResumeSeconds = library?.find(newKey)
+                                ?.takeIf { !it.completed && it.positionSeconds > 1.0 }
+                                ?.positionSeconds
+                            mediaRecordKey = newKey
+                        }
+                        mediaUri = resolved
+                        mediaName = newName
+                    }
+                    library?.update(mediaRecordKey, mediaUri.toString(), mediaName) {
+                        it.copy(uri = mediaUri.toString(), name = mediaName, persistentAccess = true)
+                    }
+                    publishRecent()
                     preparedUri = result.streamUri
                     subtitles.offerInitial(result.subtitles + picked)
-                    pendingMedia = uri to displayName
+                    pendingMedia = mediaUri to mediaName
                     startPendingMedia()
-                    loadEpisodes(uri, displayName, generation)
+                    loadEpisodes(mediaUri, mediaName, generation)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     if (generation == mediaGeneration) {
                         val message = (e as? SmbSetupException)?.message ?: "네트워크 폴더 영상을 열 수 없습니다"
-                        mutableState.value = PlaybackState.Failed(uri, displayName, message)
+                        mutableState.value = if (e is SmbMissingFileException) {
+                            PlaybackState.Failed(
+                                uri,
+                                displayName,
+                                e.message.orEmpty(),
+                                missingFile = true,
+                                libraryKey = key.takeIf { library?.find(it) != null },
+                                nearestFolder = e.nearestPath?.let { e.serverId to it },
+                                ambiguous = e.ambiguous,
+                            )
+                        } else {
+                            PlaybackState.Failed(uri, displayName, message)
+                        }
                     }
                 }
             }

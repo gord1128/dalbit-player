@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -195,6 +196,15 @@ internal fun ContinueWatchingPane(
     val compactLead = layout.compactLead
     val activeGridItems = layout.activeGrid
     val completedGridItems = layout.completedGrid
+    val listState = rememberLazyListState()
+    // Only a change made here jumps to the top; coming back from playback keeps the scroll position.
+    var shownSort by remember { mutableStateOf(recentSort) }
+    LaunchedEffect(recentSort) {
+        if (recentSort != shownSort) {
+            shownSort = recentSort
+            listState.scrollToItem(0)
+        }
+    }
     BoxWithConstraints(modifier) {
         val columns = when {
             maxWidth >= 1060.dp -> 4
@@ -208,6 +218,7 @@ internal fun ContinueWatchingPane(
         val sortChoiceWidth = if (fontScale >= 1.25f) 184.dp else 148.dp
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
+            state = listState,
             contentPadding = PaddingValues(start = horizontal, end = horizontal, top = if (showTitle) 24.dp else 8.dp, bottom = 32.dp),
         ) {
             item(key = "title") {

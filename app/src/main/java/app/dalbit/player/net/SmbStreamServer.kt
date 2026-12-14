@@ -1,11 +1,8 @@
 package app.dalbit.player.net
 
-import com.hierynomus.mserref.NtStatus
-import com.hierynomus.mssmb2.SMBApiException
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
-import java.io.FileNotFoundException
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.InetAddress
@@ -258,25 +255,8 @@ class SmbStreamServer(
         }
     }
 
-    internal fun statusFor(error: Throwable): Int {
-        var cause: Throwable? = error
-        while (cause != null) {
-            if (cause is SMBApiException) {
-                val status = cause.status
-                return if (status == NtStatus.STATUS_OBJECT_NAME_NOT_FOUND ||
-                    status == NtStatus.STATUS_OBJECT_PATH_NOT_FOUND
-                ) {
-                    404
-                } else {
-                    502
-                }
-            }
-            // WebDAV reports a missing file this way.
-            if (cause is FileNotFoundException) return 404
-            cause = cause.cause
-        }
-        return 502
-    }
+    internal fun statusFor(error: Throwable): Int =
+        if (isRemoteNotFound(error)) 404 else 502
 
     private fun contentTypeFor(path: String): String {
         return when (path.substringAfterLast('.', "").lowercase()) {

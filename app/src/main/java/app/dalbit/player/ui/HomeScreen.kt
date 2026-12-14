@@ -41,6 +41,7 @@ import android.net.Uri
 import app.dalbit.player.R
 import app.dalbit.player.data.FolderPin
 import app.dalbit.player.data.SmbServer
+import app.dalbit.player.net.NETWORK_SCHEMES
 import app.dalbit.player.playback.ControlBarStyle
 import app.dalbit.player.playback.Episode
 import app.dalbit.player.playback.EpisodePlaylist
@@ -157,7 +158,7 @@ fun HomeScreen(
     sidebarCollapsed: Boolean = false,
     onToggleSidebarCollapsed: () -> Unit = {},
     folderSort: FolderSortSpec = FolderSortSpec(FolderSort.Name, FolderSort.Name.defaultDirection),
-    onSelectFolderSort: (FolderSort) -> Unit = {},
+    onSelectFolderSort: (FolderSortSpec) -> Unit = {},
     recentSort: RecentSortSpec = RecentSortSpec(RecentOrder.Recent, RecentOrder.Recent.defaultDirection),
     onSelectRecentSort: (RecentOrder) -> Unit = {},
     speedBoostActive: Boolean = false,
@@ -968,10 +969,51 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 ) {
-                    Text(state.message, color = MaterialTheme.colorScheme.onSurface)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PrimaryPillButton(text = "다시 선택", onClick = onOpenVideo)
+                    if (state.missingFile) {
+                        Text("파일을 찾을 수 없습니다", color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            if (state.ambiguous) {
+                                "비슷한 파일이 여러 개 있어 폴더에서 골라 주세요"
+                            } else {
+                                "이름이 바뀌었거나 지워진 것 같습니다"
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            state.nearestFolder?.let { (serverId, path) ->
+                                PrimaryPillButton(
+                                    text = "가까운 폴더 열기",
+                                    onClick = {
+                                        onNasOpenPin(serverId, path)
+                                        onCloseMedia()
+                                    },
+                                )
+                            }
+                            state.libraryKey?.let { libraryKey ->
+                                SecondaryPillButton(
+                                    text = "목록에서 빼기",
+                                    onClick = {
+                                        onRemoveRecent(libraryKey)
+                                        onCloseMedia()
+                                    },
+                                )
+                            }
+                        }
                         TextButton(onClick = onCloseMedia) { Text("처음으로", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    } else {
+                        Text(state.message, color = MaterialTheme.colorScheme.onSurface)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (state.uri.scheme in NETWORK_SCHEMES) {
+                                PrimaryPillButton(
+                                    text = "다시 시도",
+                                    onClick = { onNasOpenVideo(state.uri, state.displayName) },
+                                )
+                            } else {
+                                PrimaryPillButton(text = "다시 선택", onClick = onOpenVideo)
+                            }
+                            TextButton(onClick = onCloseMedia) { Text("처음으로", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
                     }
                 }
                 else -> Unit

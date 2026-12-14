@@ -33,6 +33,7 @@ import app.dalbit.player.playback.AppThemeMode
 import app.dalbit.player.playback.AudioLanguage
 import app.dalbit.player.playback.ControlBarStyle
 import app.dalbit.player.playback.ShaderPreset
+import app.dalbit.player.playback.SubtitleLanguagePreference
 import app.dalbit.player.playback.VideoFit
 import app.dalbit.player.ui.components.GroupDivider
 import app.dalbit.player.ui.components.SegmentedChoice
@@ -60,6 +61,7 @@ data class PlayerSettingsState(
     /** False on speaker/Bluetooth output, where passthrough is held off. */
     val passthroughAvailable: Boolean = true,
     val preferredAudioLanguage: AudioLanguage = AudioLanguage.Auto,
+    val preferredSubtitleLanguage: SubtitleLanguagePreference = SubtitleLanguagePreference.Auto,
     val subtitleScale: Double = 1.0,
     val autoPlayNext: Boolean = false,
     val controlBarStyle: ControlBarStyle = ControlBarStyle.Floating,
@@ -75,6 +77,7 @@ data class PlayerSettingsState(
     val onToggleHardwareDecoding: (Boolean) -> Unit = {},
     val onToggleAudioPassthrough: (Boolean) -> Unit = {},
     val onSelectAudioLanguage: (AudioLanguage) -> Unit = {},
+    val onSelectSubtitleLanguage: (SubtitleLanguagePreference) -> Unit = {},
     val onSubtitleScaleChange: (Double) -> Unit = {},
     val onToggleAutoPlayNext: (Boolean) -> Unit = {},
     val onSelectControlBarStyle: (ControlBarStyle) -> Unit = {},
@@ -208,6 +211,18 @@ internal fun SettingsPane(
                 )
             }
             GroupedSection(title = "자막") {
+                SegmentedSettingRow(
+                    label = "선호 자막 언어",
+                    supporting = "직접 고른 자막이 없는 영상에 다음부터 적용합니다",
+                    options = SubtitleLanguagePreference.entries,
+                    selected = settings.preferredSubtitleLanguage,
+                    optionLabel = { it.label },
+                    onSelect = settings.onSelectSubtitleLanguage,
+                    compact = compact,
+                    // Five segments ("파일 기본" included) clip at the four-option width.
+                    wideWidth = 420.dp,
+                )
+                GroupDivider()
                 GroupRow(
                     label = "자막 크기",
                     supporting = "50%에서 200%까지 10%씩",

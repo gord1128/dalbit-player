@@ -735,8 +735,8 @@ bool allowed_option(const std::string& name, const std::string& value) {
     // Copy-back keeps frames in mpv's pipeline so shaders still apply; "no" is FFmpeg software decoding.
     if (name == "hwdec") return value == "mediacodec-copy" || value == "no";
     if (name == "audio-spdif") return value.empty() || value == "ac3,eac3,dts,dts-hd,truehd";
-    // Preferred audio language list such as "jpn,ja" or empty for the file's default.
-    if (name == "alang") {
+    // Preferred audio or subtitle language list such as "jpn,ja" or empty for the file's default.
+    if (name == "alang" || name == "slang") {
         if (value.size() > 32) return false;
         return std::all_of(value.begin(), value.end(), [](char c) { return (c >= 'a' && c <= 'z') || c == ','; });
     }

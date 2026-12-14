@@ -46,7 +46,8 @@ internal object TrackLabels {
         val raw = code?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val primary = primary(raw)
         if (primary == UNKNOWN || primary == "mul" || primary == "zxx") return null
-        val tag = ISO_639_2[primary] ?: primary
+        // Release aliases (`kr`) name the same language as their ISO code (`ko`).
+        val tag = aliases[primary] ?: ISO_639_2[primary] ?: primary
         val display = runCatching { Locale.forLanguageTag(tag).getDisplayLanguage(Locale.KOREAN) }
             .getOrNull()
             ?.takeIf { it.isNotBlank() && !it.equals(tag, ignoreCase = true) }
@@ -56,7 +57,9 @@ internal object TrackLabels {
     /** Language suffix before the extension of an external subtitle (`name.ko.srt`, `name.kor.smi`). */
     fun languageFromFilename(filename: String?): String? {
         val name = filename?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val withoutExtension = name.substringBeforeLast('.', missingDelimiterValue = name)
+        // A cache path carries folder names that are not language tags.
+        val base = name.substringAfterLast('/')
+        val withoutExtension = base.substringBeforeLast('.', missingDelimiterValue = base)
         val segments = withoutExtension.split('.').toMutableList()
         while (segments.size > 1 && segments.last().trim().lowercase(Locale.US) in modifierTokens) {
             segments.removeAt(segments.lastIndex)
@@ -66,10 +69,20 @@ internal object TrackLabels {
         // `_xx` / `-xx` is a release tag, not an ISO suffix: only alias-map entries count there.
         val parts = suffix.split('_', '-').map { it.lowercase(Locale.US) }.filter { it.isNotEmpty() }
         parts.lastOrNull { it !in modifierTokens }?.let { aliases[it] }?.let { return it }
+        // Without a dot-separated suffix the name's own words (`No_Game_No_Life`) are not language codes.
+        if (segments.size == 1 || !looksLikeLanguageCode(suffix)) return null
         val primary = primary(suffix)
         if (primary.isEmpty() || primary == UNKNOWN || primary == "mul" || primary == "zxx" ||
             primary !in knownCodes) return null
         return ISO_639_2[primary] ?: primary
+    }
+
+    private val languageTag = Regex("^([a-z]{2,3})(?:[-_]([a-z0-9]{2,4}))?$", RegexOption.IGNORE_CASE)
+
+    /** `pt-BR`-shaped suffix only: a region is 2 letters or 2–4 digits, a script 4 letters (`No-Sub` is a word). */
+    private fun looksLikeLanguageCode(suffix: String): Boolean {
+        val subtag = languageTag.matchEntire(suffix)?.groupValues?.get(2) ?: return false
+        return subtag.isEmpty() || subtag.all { it.isDigit() } || subtag.length == 2 || subtag.length == 4
     }
 
     /** Friendly codec name (AAC, FLAC, Opus, AC-3, ASS, SRT, PGS …); raw name when unmapped. */

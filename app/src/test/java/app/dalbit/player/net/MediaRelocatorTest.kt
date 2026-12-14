@@ -122,8 +122,87 @@ class MediaRelocatorTest {
     }
 
     @Test
+    fun `equals style id tags do not stop the renamed folder match`() = runBlocking {
+        val tree = FakeTree(
+            listOf(
+                "01_Anime_Series/mono (2025) [tvdbid=447925]/Season 01/mono (2025) - S01E01.mkv"
+            )
+        )
+
+        val outcome = MediaRelocator.relocate("01_Anime_Series/mono/S01E01.mkv", tree.list)
+
+        assertEquals(
+            RelocationOutcome.Found(
+                "01_Anime_Series/mono (2025) [tvdbid=447925]/Season 01/mono (2025) - S01E01.mkv"
+            ),
+            outcome
+        )
+    }
+
+    @Test
+    fun `an unknown season does not match an episode in a multi season layout`() = runBlocking {
+        val tree = FakeTree(
+            listOf(
+                "01_Anime_Series/mono/01.mkv",
+                "01_Anime_Series/mono/Season 01/mono - S01E02.mkv",
+            )
+        )
+
+        val outcome = MediaRelocator.relocate("01_Anime_Series/mono/S02E01.mkv", tree.list)
+
+        assertEquals(RelocationOutcome.NotFound("01_Anime_Series/mono"), outcome)
+    }
+
+    @Test
+    fun `a surviving season folder keeps the season number of the file inside`() = runBlocking {
+        val tree = FakeTree(
+            listOf(
+                "01_Anime_Series/mono/01.mkv",
+                "01_Anime_Series/mono/Season 01/mono - 01.mkv",
+            )
+        )
+
+        val outcome = MediaRelocator.relocate("01_Anime_Series/mono/Season 01/01.mkv", tree.list)
+
+        assertEquals(
+            RelocationOutcome.Found("01_Anime_Series/mono/Season 01/mono - 01.mkv"),
+            outcome
+        )
+    }
+
+    @Test
+    fun `a single season layout accepts a root file without a season`() = runBlocking {
+        val tree = FakeTree(listOf("01_Anime_Series/mono/mono - 01.mkv"))
+
+        val outcome = MediaRelocator.relocate("01_Anime_Series/mono/S01E01.mkv", tree.list)
+
+        assertEquals(RelocationOutcome.Found("01_Anime_Series/mono/mono - 01.mkv"), outcome)
+    }
+
+    @Test
+    fun `folders that normalize to nothing never match each other`() = runBlocking {
+        val tree = FakeTree(listOf("01_Anime_Series/(2025)/S01E01.mkv"))
+
+        val outcome = MediaRelocator.relocate("01_Anime_Series/(2024)/S01E01.mkv", tree.list)
+
+        assertEquals(RelocationOutcome.NotFound("01_Anime_Series"), outcome)
+    }
+
+    @Test
+    fun `file stems that normalize to nothing never match each other`() = runBlocking {
+        val tree = FakeTree(listOf("01_Anime_Series/mono/[720p].mkv"))
+
+        val outcome = MediaRelocator.relocate("01_Anime_Series/mono/[1080p].mkv", tree.list)
+
+        assertEquals(RelocationOutcome.NotFound("01_Anime_Series/mono"), outcome)
+    }
+
+    @Test
     fun `folder normalization drops id tags years and punctuation`() {
         assertEquals("mono", normalizeFolderName("mono (2025) [tvdbid-447925]"))
+        assertEquals("mono", normalizeFolderName("mono [tvdbid=447925]"))
+        assertEquals("mono", normalizeFolderName("mono [malid-123]"))
+        assertEquals("mono", normalizeFolderName("mono [anidbid=42]"))
         assertEquals("mono", normalizeFolderName("Mono"))
         assertEquals("x y z", normalizeFolderName("X_Y-Z"))
     }

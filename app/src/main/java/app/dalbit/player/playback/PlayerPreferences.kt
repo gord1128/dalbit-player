@@ -34,6 +34,12 @@ class PlayerPreferences(context: Context) {
         get() = AudioLanguage.entries.firstOrNull { it.name == preferences.getString("audio-language", null) } ?: AudioLanguage.Auto
         set(value) = preferences.edit().putString("audio-language", value.name).apply()
 
+    /** For videos without a subtitle the user picked themselves; also feeds mpv's `slang`. */
+    var preferredSubtitleLanguage: SubtitleLanguagePreference
+        get() = SubtitleLanguagePreference.entries.firstOrNull { it.name == preferences.getString("subtitle-language", null) }
+            ?: SubtitleLanguagePreference.Auto
+        set(value) = preferences.edit().putString("subtitle-language", value.name).apply()
+
     /** mpv sub-scale for text subtitles, 0.5..2.0. */
     var subtitleScale: Double
         get() = preferences.getFloat("subtitle-scale", 1f).toDouble().coerceIn(0.5, 2.0)

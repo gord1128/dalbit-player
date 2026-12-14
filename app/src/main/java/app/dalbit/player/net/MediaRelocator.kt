@@ -54,31 +54,32 @@ object MediaRelocator {
             val missingSeason = missingFolders.mapNotNull { parseSeasonFolder(it) }.firstOrNull()
             val originalSeason = missingSeason ?: nearestIsSeason ?: extractEpisodeToken(fileName, null)?.first
 
-            val seriesDirs = ArrayList<String>()
+            val seriesDirs = ArrayList<SeriesDir>()
             if (seriesSegment != null) {
                 val target = normalizeFolderName(seriesSegment)
-                for (entry in lister.entries(nearestDir) ?: emptyList()) {
-                    if (!entry.isDirectory || normalizeFolderName(entry.name) != target) continue
-                    val candidate = join(nearestDir, entry.name)
-                    if (candidate !in seriesDirs) seriesDirs += candidate
-                    if (seriesDirs.size >= MAX_SERIES_CANDIDATES) break
+                // An empty normalized name would match every folder that also normalizes to nothing.
+                if (target.isNotEmpty()) {
+                    for (entry in lister.entries(nearestDir) ?: emptyList()) {
+                        if (!entry.isDirectory || normalizeFolderName(entry.name) != target) continue
+                        val candidate = join(nearestDir, entry.name)
+                        if (seriesDirs.none { it.path == candidate }) seriesDirs += SeriesDir(candidate, null)
+                        if (seriesDirs.size >= MAX_SERIES_CANDIDATES) break
+                    }
                 }
             } else {
-                seriesDirs += nearestDir
-                if (nearestIsSeason != null) {
-                    val parent = parentOf(nearestDir)
-                    if (parent != nearestDir) seriesDirs += parent
+                val parent = parentOf(nearestDir)
+                if (nearestIsSeason != null && parent != nearestDir) {
+                    // The nearest surviving folder is a season folder: search its series folder so
+                    // the season number still comes from the season folder's name.
+                    seriesDirs += SeriesDir(parent, null)
+                } else {
+                    seriesDirs += SeriesDir(nearestDir, nearestIsSeason)
                 }
             }
 
             val candidates = ArrayList<Candidate>()
             for (seriesDir in seriesDirs) {
-                val entries = lister.entries(seriesDir) ?: continue
-                for (entry in entries) {
-                    if (!entry.isDirectory && VideoFiles.isVideo(entry.name)) {
-                        candidates += Candidate(join(seriesDir, entry.name), entry.name, null)
-                    }
-                }
+                val entries = lister.entries(seriesDir.path) ?: continue
                 val seasonDirs = entries.asSequence()
                     .filter { it.isDirectory }
                     .mapNotNull { entry ->
@@ -86,25 +87,49 @@ object MediaRelocator {
                     }
                     .sortedWith(compareBy<SeasonDir>({ if (it.number == originalSeason) 0 else 1 }, { it.number }, { it.name }))
                     .toList()
+                for (entry in entries) {
+                    if (!entry.isDirectory && VideoFiles.isVideo(entry.name)) {
+                        candidates += Candidate(
+                            path = join(seriesDir.path, entry.name),
+                            name = entry.name,
+                            season = seriesDir.rootSeason,
+                            inSeriesRoot = true,
+                            seriesHasSeasonDirs = seasonDirs.isNotEmpty(),
+                        )
+                    }
+                }
                 for (season in seasonDirs) {
-                    val seasonDir = join(seriesDir, season.name)
+                    val seasonDir = join(seriesDir.path, season.name)
                     val files = lister.entries(seasonDir) ?: continue
                     for (entry in files) {
                         if (!entry.isDirectory && VideoFiles.isVideo(entry.name)) {
-                            candidates += Candidate(join(seasonDir, entry.name), entry.name, season.number)
+                            candidates += Candidate(
+                                path = join(seasonDir, entry.name),
+                                name = entry.name,
+                                season = season.number,
+                                inSeriesRoot = false,
+                                seriesHasSeasonDirs = true,
+                            )
                         }
                     }
                 }
             }
 
             val originalToken = extractEpisodeToken(fileName, originalSeason)
+            val originalStem = if (originalToken == null) normalizeFileStem(fileName) else ""
             val survivors = candidates.distinctBy { it.path }.filter { candidate ->
                 if (originalToken != null) {
                     val token = extractEpisodeToken(candidate.name, candidate.season) ?: return@filter false
-                    token.second == originalToken.second &&
-                        (token.first == null || originalToken.first == null || token.first == originalToken.first)
+                    if (token.second != originalToken.second) return@filter false
+                    val originalSeasonNumber = originalToken.first
+                    // A season-less candidate would silently match any season; only a single-season
+                    // series folder root is allowed to stand in for an explicit season.
+                    if (originalSeasonNumber != null && token.first == null &&
+                        !(candidate.inSeriesRoot && !candidate.seriesHasSeasonDirs)
+                    ) return@filter false
+                    token.first == null || originalSeasonNumber == null || token.first == originalSeasonNumber
                 } else {
-                    normalizeFileStem(candidate.name) == normalizeFileStem(fileName)
+                    originalStem.isNotEmpty() && normalizeFileStem(candidate.name) == originalStem
                 }
             }
 
@@ -126,7 +151,15 @@ object MediaRelocator {
     }
 }
 
-private data class Candidate(val path: String, val name: String, val season: Int?)
+private data class Candidate(
+    val path: String,
+    val name: String,
+    val season: Int?,
+    /** True for a file listed directly in the series folder rather than in a season subfolder. */
+    val inSeriesRoot: Boolean,
+    val seriesHasSeasonDirs: Boolean,
+)
+private data class SeriesDir(val path: String, val rootSeason: Int?)
 private data class SeasonDir(val name: String, val number: Int)
 
 /**
@@ -163,7 +196,7 @@ private fun join(dir: String, name: String): String = if (dir.isEmpty()) name el
 
 private fun extensionOf(name: String): String = name.substringAfterLast('.', "")
 
-private val BRACKET_ID_TAG = Regex("""\[(?:tvdbid|tmdbid|imdbid|anidbid)-[^\]]*\]""", RegexOption.IGNORE_CASE)
+private val BRACKET_ID_TAG = Regex("""\[(?:tvdbid|tmdbid|imdbid|anidbid|malid)[-=][^\]]*\]""", RegexOption.IGNORE_CASE)
 private val BRACE_ID_TAG = Regex("""\{(?:tvdb|tmdb)-[^}]*\}""", RegexOption.IGNORE_CASE)
 private val TRAILING_YEAR = Regex("""\(\s*(?:19|20)\d{2}\s*\)\s*$""")
 private val PUNCTUATION = Regex("""[._\-:·~]""")

@@ -83,8 +83,9 @@ class LibrarySortTest {
             titleOf,
         )
         assertEquals("a", newestFirst.hero?.key)
-        assertEquals("b", newestFirst.compactLead?.key)
-        assertEquals(emptyList<String>(), newestFirst.activeGrid.map { it.key })
+        // Like before: the strip shows the newest active entry only when it is not already the hero.
+        assertEquals(null, newestFirst.compactLead)
+        assertEquals(listOf("b"), newestFirst.activeGrid.map { it.key })
         assertEquals(listOf("c"), newestFirst.completedGrid.map { it.key })
 
         val oldestFirst = arrangeRecent(

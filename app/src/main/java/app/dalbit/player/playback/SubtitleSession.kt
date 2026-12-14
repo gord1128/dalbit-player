@@ -24,9 +24,12 @@ data class SubtitleControls(
 internal class SubtitleSession(
     private val controller: PlaybackController,
     private val library: PlaybackLibrary?,
+    /** App-wide subtitle language preference; read once per load so a change applies from the next file. */
+    private val preferredLanguage: () -> SubtitleLanguagePreference = { SubtitleLanguagePreference.Auto },
 ) {
     /** Library key, reopen URI and display name of the current media. */
     private var media: Triple<String, Uri, String>? = null
+    private var preference = SubtitleLanguagePreference.Auto
     private var settings = MediaSettings()
     /** Loaded external subtitles by cache path (mpv's external-filename). */
     private val externals = mutableMapOf<String, SidecarFile>()
@@ -43,6 +46,8 @@ internal class SubtitleSession(
     private var toggledSecondaryKey: String? = null
     /** The remembered secondary was applied (or found impossible) for this media. */
     private var secondaryRestored = false
+    /** The preference picked a track for this media (or sidecar batch); never saved as the file's choice. */
+    private var preferenceApplied = false
 
     private val mutableTracks = MutableStateFlow<List<MediaTrack>>(emptyList())
     private val mutableControls = MutableStateFlow(SubtitleControls())
@@ -57,6 +62,7 @@ internal class SubtitleSession(
     fun reset(key: String, uri: Uri, displayName: String) {
         media = Triple(key, uri, displayName)
         settings = library?.find(key)?.settings ?: MediaSettings()
+        preference = preferredLanguage()
         externals.clear()
         pending = emptyList()
         rememberedPicks.clear()
@@ -67,6 +73,7 @@ internal class SubtitleSession(
         toggledOffKey = null
         toggledSecondaryKey = null
         secondaryRestored = false
+        preferenceApplied = false
         mutableTracks.value = emptyList()
         mutableControls.value = SubtitleControls()
         mutableSecondary.value = null
@@ -136,7 +143,9 @@ internal class SubtitleSession(
     /** First automatic batch (sidecars plus remembered picked files); may be empty. */
     fun offerInitial(files: List<SidecarFile>) {
         // Only a never-customized video shows the best sidecar right away; a remembered choice is applied afterwards.
-        val showBest = settings.subtitle == "auto" && !userOverrode
+        // With a language preference the batch goes in unselected and the preference picks the track.
+        val showBest = settings.subtitle == "auto" && !userOverrode &&
+            preference == SubtitleLanguagePreference.Auto
         pending = pending + files.mapIndexed { index, file -> file to (showBest && index == 0) }
         bestInitial = files.firstOrNull()
         initialReady = true
@@ -147,7 +156,14 @@ internal class SubtitleSession(
         val known = externals.values.map { it.source }.toSet() + pending.map { it.first.source }
         val fresh = files.filter { it.source !in known }
         val noExternalShown = mutableTracks.value.none { it.type == "sub" && it.selected && it.external }
-        val showBest = settings.subtitle == "auto" && !userOverrode && noExternalShown
+        val showBest = settings.subtitle == "auto" && !userOverrode && noExternalShown &&
+            preference == SubtitleLanguagePreference.Auto
+        // A fresh sidecar may outrank the automatic pick: let the preference choose again.
+        if (fresh.isNotEmpty()) {
+            preferenceApplied = false
+            // A late grant with no earlier batch leaves the preference without a pick.
+            if (bestInitial == null) bestInitial = fresh.first()
+        }
         pending = pending + fresh.mapIndexed { index, file ->
             // A remembered sidecar that was unreachable before the grant is shown now.
             val remembered = !userOverrode && settings.subtitle == "uri:${file.source}"
@@ -180,12 +196,24 @@ internal class SubtitleSession(
         val applyNow = key != null && (initialReady || key == "off" || key.startsWith("id:"))
         // The secondary is restored only once the primary choice is settled, so it never lands on that track.
         val secondaryPending = key == null && !userOverrode && !secondaryRestored
-        if (!becamePlayable && !added && !applyNow && !secondaryPending) return !failed
+        val preferencePending = settings.subtitle == "auto" && !userOverrode && !preferenceApplied &&
+            initialReady && preference != SubtitleLanguagePreference.Auto
+        // A local file's sidecars arrive asynchronously: Off must hide the embedded track on the first
+        // playable tick already; applyPreference still finalizes once the batch is in.
+        val earlyOff = !initialReady && !userOverrode && !preferenceApplied &&
+            preference == SubtitleLanguagePreference.Off && settings.subtitle == "auto"
+        if (!becamePlayable && !added && !applyNow && !secondaryPending && !preferencePending &&
+            !earlyOff) return !failed
         mutableTracks.value = controller.tracks()
+        if (earlyOff) {
+            controller.selectTrack("sub", null)
+            mutableTracks.value = controller.tracks()
+        }
         if (applyNow) {
             if (!userOverrode) applyRemembered(key!!)
             selectionToApply = null
         }
+        if (preferencePending) applyPreference()
         if (selectionToApply == null && !userOverrode && !secondaryRestored) {
             secondaryRestored = applySecondary(settings.secondarySubtitle)
         }
@@ -241,6 +269,27 @@ internal class SubtitleSession(
         return true
     }
 
+    /**
+     * The app-wide preference's pick: shown once the batch is in, never stored as the file's choice and
+     * never counted as a user choice, so a rescan can still replace it.
+     */
+    private fun applyPreference() {
+        preferenceApplied = true
+        val target: Long? = when (val choice = SubtitleSelector.select(mutableTracks.value, preference)) {
+            SubtitleChoice.Off -> null
+            is SubtitleChoice.Track -> choice.id
+            // Same as Auto: show the best sidecar, else leave the file's default selection alone.
+            SubtitleChoice.KeepDefault -> bestInitial?.let(::trackFor)?.id ?: return
+        }
+        if (mutableTracks.value.firstOrNull { it.type == "sub" && it.selected }?.id == target) return
+        // One track cannot be both: it leaves the secondary slot before becoming the primary.
+        if (target != null && shownSecondaryId() == target) {
+            controller.selectSecondarySubtitle(null)
+            mutableSecondary.value = null
+        }
+        if (controller.selectTrack("sub", target)) mutableTracks.value = controller.tracks()
+    }
+
     private fun applyRemembered(key: String) {
         when {
             key == "auto" -> Unit
@@ -250,8 +299,13 @@ internal class SubtitleSession(
             }
             key.startsWith("uri:") -> {
                 val source = key.removePrefix("uri:")
-                val file = externals.values.firstOrNull { it.source == source } ?: bestInitial
-                file?.let(::trackFor)?.let { controller.selectTrack("sub", it.id) }
+                val file = externals.values.firstOrNull { it.source == source }
+                if (file == null && preference != SubtitleLanguagePreference.Auto) {
+                    // The remembered file is gone: fall back to the language preference, not any sidecar.
+                    applyPreference()
+                } else {
+                    (file ?: bestInitial)?.let(::trackFor)?.let { controller.selectTrack("sub", it.id) }
+                }
             }
         }
         mutableTracks.value = controller.tracks()

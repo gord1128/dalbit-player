@@ -864,7 +864,10 @@ internal fun pinLabel(pin: FolderPin, serverName: String): String =
     pin.path.split('/').lastOrNull { it.isNotEmpty() } ?: serverName
 
 private val MediaIdBracketPattern = Regex("\\s*\\[(?:tvdb|tmdb|imdb)id[-=][^\\]]+\\]\\s*$", RegexOption.IGNORE_CASE)
-private val SeasonFolderPattern = Regex("^(season\\s*\\d+|s\\d{1,2}|시즌\\s*\\d+|specials?|ova|extras?)$", RegexOption.IGNORE_CASE)
+private val SeasonFolderPattern = Regex(
+    "^(season\\s*\\d+|s\\d{1,2}|시즌\\s*\\d+|specials?|ova|extras?)(?:\\s*\\(\\s*\\d{4}\\s*\\))?$",
+    RegexOption.IGNORE_CASE,
+)
 
 private fun cleanFolderLabel(segment: String): String =
     segment.replace(MediaIdBracketPattern, "").trim().ifEmpty { segment }

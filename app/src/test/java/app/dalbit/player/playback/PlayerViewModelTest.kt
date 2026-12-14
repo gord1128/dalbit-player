@@ -1043,6 +1043,59 @@ class PlayerViewModelTest {
         assertEquals(RecentSortSpec(RecentOrder.Recent, SortDirection.Descending), viewModel.recentSort.value)
     }
 
+    @Test
+    fun `a relocated network file migrates its history entry and resumes at the old position`() {
+        val library = library()
+        val oldUri = Uri.parse("smb://nas/Storage/RelocatedOpen/S01E01.mkv")
+        val newUri = Uri.parse("smb://nas/Storage/RelocatedOpen%20(2025)/Season%2001/RelocatedOpen%20-%20S01E01.mkv")
+        val oldKey = oldUri.toString()
+        library.save(RecentMedia(oldKey, oldKey, "S01E01.mkv", positionSeconds = 120.0, durationSeconds = 600.0, updatedAt = 1L))
+        val proxy = Uri.parse("http://127.0.0.1:8920/token/nas/Storage/new.mkv")
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller, prepareSmb = { _, _ ->
+            app.dalbit.player.net.SmbStreamResult(proxy, emptyList(), resolvedUri = newUri)
+        }, library = library)
+        viewModel.openMedia(oldUri, "S01E01.mkv")
+        idle()
+        org.junit.Assert.assertNull(library.find(oldKey))
+        val migrated = library.find(newUri.toString())
+        assertEquals(120.0, migrated?.positionSeconds ?: 0.0, 0.0)
+        assertEquals(newUri.lastPathSegment, migrated?.name)
+        controller.time = PlaybackTimeline(0.0, 600.0, seekable = true)
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+        assertEquals(listOf(120.0), controller.seeks)
+        assertEquals(PlaybackState.Ready(newUri, newUri.lastPathSegment!!, true), viewModel.state.value)
+    }
+
+    @Test
+    fun `a missing network file reports its nearest folder and leaves the history untouched`() {
+        val library = library()
+        val uri = Uri.parse("smb://nas/Storage/MissingCase/S01E01.mkv")
+        val key = uri.toString()
+        library.save(RecentMedia(key, key, "S01E01.mkv", positionSeconds = 300.0, updatedAt = 1234L))
+        library.save(RecentMedia("smb://nas/Storage/Other.mkv", "smb://nas/Storage/Other.mkv", "Other.mkv", updatedAt = 5678L))
+        val before = library.recent().map { it.key }
+        assertEquals(listOf("smb://nas/Storage/Other.mkv", key), before)
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller, prepareSmb = { _, _ ->
+            throw app.dalbit.player.net.SmbMissingFileException("s1", "MissingCase", ambiguous = false)
+        }, library = library)
+        viewModel.openMedia(uri, "S01E01.mkv")
+        idle()
+        val failed = viewModel.state.value as PlaybackState.Failed
+        assertEquals("파일을 찾을 수 없습니다", failed.message)
+        assertEquals(true, failed.missingFile)
+        assertEquals(key, failed.libraryKey)
+        assertEquals("s1" to "MissingCase", failed.nearestFolder)
+        assertEquals(false, failed.ambiguous)
+        val record = library.find(key)
+        assertEquals(1234L, record?.updatedAt)
+        assertEquals(300.0, record?.positionSeconds ?: 0.0, 0.0)
+        assertEquals(before, library.recent().map { it.key })
+        assertEquals(emptyList<Uri>(), controller.loadedUris)
+    }
+
     private fun play(viewModel: PlayerViewModel, controller: FakePlaybackController, uri: Uri, persistent: Boolean = false) {
         viewModel.openMedia(uri, "movie.mkv", persistent)
         idle()

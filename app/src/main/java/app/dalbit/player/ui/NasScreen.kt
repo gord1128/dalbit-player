@@ -182,7 +182,7 @@ fun NasBrowserPane(
     browser: NasBrowserState,
     pinned: Boolean,
     folderSort: FolderSortSpec = FolderSortSpec(FolderSort.Name, FolderSort.Name.defaultDirection),
-    onSelectFolderSort: (FolderSort) -> Unit = {},
+    onSelectFolderSort: (FolderSortSpec) -> Unit = {},
     onGoUp: () -> Unit,
     onTogglePin: () -> Unit,
     onOpenPath: (String) -> Unit,
@@ -254,12 +254,13 @@ fun NasBrowserPane(
             backEnabled = !browser.loading,
             sort = shownFolderSort,
             sortOptions = sortOptions,
-            showSort = error == null && browser.entries.size >= 2,
+            showSort = error == null && (folders.size >= 2 || videos.size >= 2),
             showSearch = error == null && browser.entries.isNotEmpty(),
             searchOpen = searchOpen,
             pinned = pinned,
             onGoUp = onGoUp,
-            onSort = onSelectFolderSort,
+            // Flip relative to what is shown: a saved 크기 shows as 이름 in folders without sizes.
+            onSort = { onSelectFolderSort(shownFolderSort.select(it)) },
             onToggleSearch = {
                 if (searchOpen) {
                     searchQuery = ""
