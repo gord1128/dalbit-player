@@ -25,9 +25,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.dalbit.player.playback.AppThemeMode
 import app.dalbit.player.playback.AudioLanguage
 import app.dalbit.player.playback.ControlBarStyle
 import app.dalbit.player.playback.ShaderPreset
@@ -61,6 +63,7 @@ data class PlayerSettingsState(
     val subtitleScale: Double = 1.0,
     val autoPlayNext: Boolean = false,
     val controlBarStyle: ControlBarStyle = ControlBarStyle.Floating,
+    val themeMode: AppThemeMode = AppThemeMode.System,
     val debugLog: Boolean = false,
     /** Session-only loop; shown in the inspector, not the main settings. */
     val loopFile: Boolean = false,
@@ -75,6 +78,7 @@ data class PlayerSettingsState(
     val onSubtitleScaleChange: (Double) -> Unit = {},
     val onToggleAutoPlayNext: (Boolean) -> Unit = {},
     val onSelectControlBarStyle: (ControlBarStyle) -> Unit = {},
+    val onSelectThemeMode: (AppThemeMode) -> Unit = {},
     val onToggleDebugLog: (Boolean) -> Unit = {},
     val onClearLog: () -> Unit = {},
     val onToggleLoopFile: (Boolean) -> Unit = {},
@@ -92,6 +96,8 @@ internal fun SettingsPane(
     onInstallUpdate: () -> Unit,
     onOpenInstallPermission: () -> Unit,
     onCancelUpdateInstall: () -> Unit,
+    showTitle: Boolean = true,
+    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -109,6 +115,7 @@ internal fun SettingsPane(
             logText = settings.logText,
             onClear = settings.onClearLog,
             onClose = { logOpen = false },
+            onShowMessage = onShowMessage,
             modifier = modifier,
         )
         return
@@ -122,15 +129,27 @@ internal fun SettingsPane(
     }
     BoxWithConstraints(modifier) {
         val horizontal = if (maxWidth >= 600.dp) 40.dp else 24.dp
-        val compact = maxWidth < 620.dp
+        val compact = maxWidth < 620.dp || LocalDensity.current.fontScale >= 1.25f
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = horizontal, vertical = 28.dp)
+                .padding(horizontal = horizontal, vertical = if (showTitle) 28.dp else 12.dp)
                 .widthIn(max = 760.dp),
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
-            PaneTitle("설정")
+            if (showTitle) PaneTitle("설정")
+            GroupedSection(title = "화면") {
+                SegmentedSettingRow(
+                    label = "테마",
+                    supporting = "라이브러리와 설정에 적용되며 영상 재생 화면은 어둡게 유지됩니다",
+                    options = AppThemeMode.entries,
+                    selected = settings.themeMode,
+                    optionLabel = { it.label },
+                    onSelect = settings.onSelectThemeMode,
+                    compact = compact,
+                    wideWidth = 240.dp,
+                )
+            }
             GroupedSection(title = "영상") {
                 val shaderOption = shaderOptions.firstOrNull { it.preset == settings.shader } ?: shaderOptions.first()
                 SegmentedSettingRow(

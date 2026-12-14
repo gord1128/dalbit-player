@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
-import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +47,7 @@ internal fun DebugLogScreen(
     logText: () -> String,
     onClear: () -> Unit,
     onClose: () -> Unit,
+    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -80,7 +80,7 @@ internal fun DebugLogScreen(
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         if (clipboard != null) {
             clipboard.setPrimaryClip(ClipData.newPlainText("달빛 디버그 로그", body))
-            Toast.makeText(context, "복사했습니다", Toast.LENGTH_SHORT).show()
+            onShowMessage("로그를 복사했습니다")
         }
     }
     val shareBody: () -> Unit = {

@@ -238,6 +238,13 @@ class PlayerViewModel(
     private val mutableDefaultFit = MutableStateFlow(preferences?.defaultFit ?: VideoFit.Fit)
     private val mutableControlBarStyle = MutableStateFlow(preferences?.controlBarStyle ?: ControlBarStyle.Floating)
     private val mutableSidebarCollapsed = MutableStateFlow(preferences?.sidebarCollapsed ?: false)
+    private val mutableFolderSort = MutableStateFlow(
+        preferences?.folderSort ?: FolderSortSpec(FolderSort.Name, FolderSort.Name.defaultDirection),
+    )
+    private val mutableRecentSort = MutableStateFlow(
+        preferences?.recentSort ?: RecentSortSpec(RecentOrder.Recent, RecentOrder.Recent.defaultDirection),
+    )
+    private val mutableThemeMode = MutableStateFlow(preferences?.themeMode ?: AppThemeMode.System)
     /** Session-only: a new file always starts without looping. */
     private val mutableLoopFile = MutableStateFlow(false)
     private val mutableSpeedBoostActive = MutableStateFlow(false)
@@ -255,6 +262,9 @@ class PlayerViewModel(
     val defaultFit: StateFlow<VideoFit> = mutableDefaultFit.asStateFlow()
     val controlBarStyle: StateFlow<ControlBarStyle> = mutableControlBarStyle.asStateFlow()
     val sidebarCollapsed: StateFlow<Boolean> = mutableSidebarCollapsed.asStateFlow()
+    val folderSort: StateFlow<FolderSortSpec> = mutableFolderSort.asStateFlow()
+    val recentSort: StateFlow<RecentSortSpec> = mutableRecentSort.asStateFlow()
+    val themeMode: StateFlow<AppThemeMode> = mutableThemeMode.asStateFlow()
     val loopFile: StateFlow<Boolean> = mutableLoopFile.asStateFlow()
     /** True while a touch long-press temporarily boosts playback speed. */
     val speedBoostActive: StateFlow<Boolean> = mutableSpeedBoostActive.asStateFlow()
@@ -393,6 +403,25 @@ class PlayerViewModel(
     fun setSidebarCollapsed(collapsed: Boolean) {
         mutableSidebarCollapsed.value = collapsed
         preferences?.sidebarCollapsed = collapsed
+    }
+
+    /** Same key flips the direction; another key starts at its default. */
+    fun selectFolderSort(key: FolderSort) {
+        val next = mutableFolderSort.value.select(key)
+        mutableFolderSort.value = next
+        preferences?.folderSort = next
+    }
+
+    /** Same key flips the direction; another key starts at its default. */
+    fun selectRecentSort(key: RecentOrder) {
+        val next = mutableRecentSort.value.select(key)
+        mutableRecentSort.value = next
+        preferences?.recentSort = next
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        mutableThemeMode.value = mode
+        preferences?.themeMode = mode
     }
 
     /** True while the output is a raw SPDIF bitstream, where the volume boost does nothing. */
@@ -911,6 +940,16 @@ class PlayerViewModel(
 
     fun openRecent(media: RecentMedia) {
         openMedia(Uri.parse(media.uri), media.name, media.persistentAccess, knownKey = media.key)
+    }
+
+    fun hideRecent(key: String) {
+        library?.remove(key)
+        publishRecent()
+    }
+
+    fun restoreRecent(key: String) {
+        library?.restore(key)
+        publishRecent()
     }
 
     fun removeRecent(key: String) {

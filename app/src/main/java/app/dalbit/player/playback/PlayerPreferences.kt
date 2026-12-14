@@ -55,6 +55,52 @@ class PlayerPreferences(context: Context) {
     var sidebarCollapsed: Boolean
         get() = preferences.getBoolean("sidebar-collapsed", false)
         set(value) = preferences.edit().putBoolean("sidebar-collapsed", value).apply()
+
+    /** Unknown stored key or direction reads as the key's default. */
+    var folderSort: FolderSortSpec
+        get() {
+            val key = FolderSort.entries.firstOrNull { it.name == preferences.getString("folder-sort-key", null) }
+                ?: FolderSort.Name
+            val direction = SortDirection.entries
+                .firstOrNull { it.name == preferences.getString("folder-sort-dir", null) }
+                ?: key.defaultDirection
+            return FolderSortSpec(key, direction)
+        }
+        set(value) {
+            preferences.edit()
+                .putString("folder-sort-key", value.key.name)
+                .putString("folder-sort-dir", value.direction.name)
+                .apply()
+        }
+
+    /** Unknown stored key or direction reads as the key's default. */
+    var recentSort: RecentSortSpec
+        get() {
+            val key = RecentOrder.entries.firstOrNull { it.name == preferences.getString("recent-sort-key", null) }
+                ?: RecentOrder.Recent
+            val direction = SortDirection.entries
+                .firstOrNull { it.name == preferences.getString("recent-sort-dir", null) }
+                ?: key.defaultDirection
+            return RecentSortSpec(key, direction)
+        }
+        set(value) {
+            preferences.edit()
+                .putString("recent-sort-key", value.key.name)
+                .putString("recent-sort-dir", value.direction.name)
+                .apply()
+        }
+
+    var themeMode: AppThemeMode
+        get() = AppThemeMode.entries.firstOrNull { it.name == preferences.getString("theme-mode", null) }
+            ?: AppThemeMode.System
+        set(value) = preferences.edit().putString("theme-mode", value.name).apply()
+}
+
+/** Library/settings theme mode; video playback chrome always stays dark. */
+enum class AppThemeMode(val label: String) {
+    System("시스템"),
+    Dark("다크"),
+    Light("라이트"),
 }
 
 /** Player bottom control bar geometry: floating centered capsule (IINA) or docked bottom bar (tablet thumb reach). */

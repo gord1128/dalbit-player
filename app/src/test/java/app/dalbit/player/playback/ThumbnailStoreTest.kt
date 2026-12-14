@@ -97,4 +97,31 @@ class ThumbnailStoreTest {
 
         assertTrue(outside.exists())
     }
+
+    @Test
+    fun `rekey renames the thumbnail and a later capture of the new key replaces it`() {
+        val store = store()
+        val old = store.finish("video-old", store.frame())!!
+        val renamed = store.rekey(old, "video-new")
+
+        assertNotNull(renamed)
+        assertFalse(File(old).exists())
+        assertTrue(File(renamed!!).exists())
+
+        now += 5_000
+        val fresh = store.finish("video-new", store.frame())!!
+        assertFalse(File(renamed).exists())
+        assertTrue(File(fresh).exists())
+    }
+
+    @Test
+    fun `rekey rejects missing and outside paths`() {
+        val store = store()
+        val outside = temp.newFile("keep.jpg")
+
+        assertNull(store.rekey(null, "video-new"))
+        assertNull(store.rekey(outside.path, "video-new"))
+        assertNull(store.rekey(File(temp.root, "thumbs/missing.jpg").path, "video-new"))
+        assertTrue(outside.exists())
+    }
 }

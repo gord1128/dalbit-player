@@ -215,6 +215,11 @@ class NasViewModel(
         mutablePins.value = store.pins()
     }
 
+    fun addPin(serverId: String, path: String) {
+        store.addPin(serverId, path)
+        mutablePins.value = store.pins()
+    }
+
     fun removePin(serverId: String, path: String) {
         store.removePin(serverId, path)
         mutablePins.value = store.pins()

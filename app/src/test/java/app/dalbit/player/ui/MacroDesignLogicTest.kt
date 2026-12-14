@@ -77,5 +77,9 @@ class MacroDesignLogicTest {
 
         val allDone = map2 + ("ep03.mkv" to RecentMedia("3", "u3", "ep03.mkv", 1400.0, 1400.0, completed = true, updatedAt = 30L))
         assertNull(findFolderResumeCandidate(videos) { allDone[it.name] })
+
+        val ep = RecentMedia("e1", "smb://nas/mono/S01E01.mkv", "S01E01.mkv", 60.0, 1400.0, false, updatedAt = 700L)
+        val parsedMatch = partitionContinueWatching(listOf(ep), "봇치") { "명건 나스 · 봇치 더 록" }
+        assertEquals(ep, parsedMatch.lead)
     }
 }

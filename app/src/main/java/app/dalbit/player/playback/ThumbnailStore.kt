@@ -56,6 +56,22 @@ class ThumbnailStore(
         }
     }
 
+    /**
+     * Renames an existing thumbnail to the new key's prefix, keeping its capture timestamp so the UI
+     * reloads it. Returns the new absolute path, or null when the file is missing or outside this folder.
+     */
+    @Synchronized
+    fun rekey(oldPath: String?, newKey: String): String? {
+        val file = oldPath?.let(::File) ?: return null
+        if (file.extension != "jpg") return null
+        if (file.parentFile?.canonicalPath != directory.canonicalPath) return null
+        val suffix = file.name.substringAfter('-', "")
+        if (suffix.isEmpty() || !file.isFile) return null
+        val target = File(directory, "${prefixOf(newKey)}-$suffix")
+        if (!file.renameTo(target)) return null
+        return target.absolutePath
+    }
+
     /** Deletes a thumbnail this store wrote; paths outside its folder are ignored. */
     @Synchronized
     fun remove(path: String?) {

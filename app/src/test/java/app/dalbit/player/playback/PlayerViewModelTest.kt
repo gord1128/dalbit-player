@@ -996,6 +996,53 @@ class PlayerViewModelTest {
         assertEquals(false, viewModel.sidebarCollapsed.value)
     }
 
+    @Test
+    fun `sort selection flips the same key and starts another at its default`() {
+        val viewModel = PlayerViewModel(FakePlaybackController())
+        assertEquals(FolderSortSpec(FolderSort.Name, SortDirection.Ascending), viewModel.folderSort.value)
+        assertEquals(RecentSortSpec(RecentOrder.Recent, SortDirection.Descending), viewModel.recentSort.value)
+
+        viewModel.selectFolderSort(FolderSort.Name)
+        assertEquals(FolderSortSpec(FolderSort.Name, SortDirection.Descending), viewModel.folderSort.value)
+        viewModel.selectFolderSort(FolderSort.Size)
+        assertEquals(FolderSortSpec(FolderSort.Size, SortDirection.Descending), viewModel.folderSort.value)
+        viewModel.selectFolderSort(FolderSort.Size)
+        assertEquals(FolderSortSpec(FolderSort.Size, SortDirection.Ascending), viewModel.folderSort.value)
+
+        viewModel.selectRecentSort(RecentOrder.Recent)
+        assertEquals(RecentSortSpec(RecentOrder.Recent, SortDirection.Ascending), viewModel.recentSort.value)
+        viewModel.selectRecentSort(RecentOrder.Name)
+        assertEquals(RecentSortSpec(RecentOrder.Name, SortDirection.Ascending), viewModel.recentSort.value)
+        viewModel.selectRecentSort(RecentOrder.Name)
+        assertEquals(RecentSortSpec(RecentOrder.Name, SortDirection.Descending), viewModel.recentSort.value)
+    }
+
+    @Test
+    fun `sort choices persist for a new view model on the same preferences`() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        PlayerViewModel(FakePlaybackController(), preferences = PlayerPreferences(context)).apply {
+            selectFolderSort(FolderSort.Size)
+            selectRecentSort(RecentOrder.Name)
+        }
+        val viewModel = PlayerViewModel(FakePlaybackController(), preferences = PlayerPreferences(context))
+        assertEquals(FolderSortSpec(FolderSort.Size, SortDirection.Descending), viewModel.folderSort.value)
+        assertEquals(RecentSortSpec(RecentOrder.Name, SortDirection.Ascending), viewModel.recentSort.value)
+    }
+
+    @Test
+    fun `unknown stored sort strings read as defaults`() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("player-preferences", android.content.Context.MODE_PRIVATE).edit()
+            .putString("folder-sort-key", "Rating")
+            .putString("folder-sort-dir", "Sideways")
+            .putString("recent-sort-key", "Duration")
+            .putString("recent-sort-dir", "Sideways")
+            .apply()
+        val viewModel = PlayerViewModel(FakePlaybackController(), preferences = PlayerPreferences(context))
+        assertEquals(FolderSortSpec(FolderSort.Name, SortDirection.Ascending), viewModel.folderSort.value)
+        assertEquals(RecentSortSpec(RecentOrder.Recent, SortDirection.Descending), viewModel.recentSort.value)
+    }
+
     private fun play(viewModel: PlayerViewModel, controller: FakePlaybackController, uri: Uri, persistent: Boolean = false) {
         viewModel.openMedia(uri, "movie.mkv", persistent)
         idle()

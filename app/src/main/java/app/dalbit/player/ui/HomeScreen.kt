@@ -2,6 +2,8 @@ package app.dalbit.player.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -42,6 +44,8 @@ import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.ControlBarStyle
 import app.dalbit.player.playback.Episode
 import app.dalbit.player.playback.EpisodePlaylist
+import app.dalbit.player.playback.FolderSort
+import app.dalbit.player.playback.FolderSortSpec
 import app.dalbit.player.playback.MediaChapter
 import app.dalbit.player.playback.MediaInfo
 import app.dalbit.player.playback.MediaTrack
@@ -49,6 +53,8 @@ import app.dalbit.player.playback.PlaybackOptions
 import app.dalbit.player.playback.PlaybackState
 import app.dalbit.player.playback.PlaybackTimeline
 import app.dalbit.player.playback.RecentMedia
+import app.dalbit.player.playback.RecentOrder
+import app.dalbit.player.playback.RecentSortSpec
 import app.dalbit.player.playback.SkipTarget
 import app.dalbit.player.ui.components.ControlCapsule
 import app.dalbit.player.ui.components.DalbitIconButton
@@ -59,11 +65,13 @@ import app.dalbit.player.ui.components.PlaylistChaptersDrawer
 import app.dalbit.player.ui.components.PrimaryPillButton
 import app.dalbit.player.ui.components.SecondaryPillButton
 import app.dalbit.player.ui.components.SkipButton
+import app.dalbit.player.ui.components.dalbitFocusRing
 import app.dalbit.player.ui.library.displayMediaTitle
 import app.dalbit.player.ui.gestures.PlayerGestureOverlay
 import app.dalbit.player.ui.gestures.handleKeyEvent
 import app.dalbit.player.ui.gestures.isStatsChord
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.LocalReduceMotion
 import app.dalbit.player.ui.theme.TimecodeStyle
 import app.dalbit.player.ui.library.LibraryDestination
 import app.dalbit.player.ui.library.LibraryScreen
@@ -91,6 +99,8 @@ fun HomeScreen(
     recent: List<RecentMedia> = emptyList(),
     onOpenRecent: (RecentMedia) -> Unit = {},
     onRemoveRecent: (String) -> Unit = {},
+    onHideRecent: (String) -> Unit = onRemoveRecent,
+    onRestoreRecent: (String) -> Unit = {},
     options: PlaybackOptions = PlaybackOptions(),
     mediaInfo: MediaInfo? = null,
     onRefreshMediaInfo: () -> Unit = {},
@@ -146,6 +156,10 @@ fun HomeScreen(
     controlBarStyle: ControlBarStyle = ControlBarStyle.Floating,
     sidebarCollapsed: Boolean = false,
     onToggleSidebarCollapsed: () -> Unit = {},
+    folderSort: FolderSortSpec = FolderSortSpec(FolderSort.Name, FolderSort.Name.defaultDirection),
+    onSelectFolderSort: (FolderSort) -> Unit = {},
+    recentSort: RecentSortSpec = RecentSortSpec(RecentOrder.Recent, RecentOrder.Recent.defaultDirection),
+    onSelectRecentSort: (RecentOrder) -> Unit = {},
     speedBoostActive: Boolean = false,
     onSpeedBoostChange: (Boolean) -> Unit = {},
     nasServers: List<SmbServer> = emptyList(),
@@ -159,6 +173,7 @@ fun HomeScreen(
     onNasTogglePin: () -> Unit = {},
     onNasOpenPin: (String, String) -> Unit = { _, _ -> },
     onNasRemovePin: (String, String) -> Unit = { _, _ -> },
+    onNasRestorePin: (String, String) -> Unit = { _, _ -> },
     nasPins: List<FolderPin> = emptyList(),
     onNasClose: () -> Unit = {},
     onNasOpenVideo: (android.net.Uri, String) -> Unit = { _, _ -> },
@@ -290,6 +305,7 @@ fun HomeScreen(
     var oscOuterHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val clearancePx = with(density) { 12.dp.roundToPx() }
+    val reduceMotion = LocalReduceMotion.current
 
     LaunchedEffect(locked) {
         if (locked) {
@@ -546,8 +562,8 @@ fun HomeScreen(
             // Top scrim, back and file identity: fades with the control capsule.
             AnimatedVisibility(
                 visible = capsuleActuallyVisible,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(200)),
+                enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)),
+                exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(200)),
                 modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
             ) {
                 Box(Modifier.fillMaxWidth()) {
@@ -622,6 +638,8 @@ fun HomeScreen(
                             Box(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .dalbitFocusRing(RoundedCornerShape(15.dp))
                                     .clickable(
                                         role = Role.Button,
                                         onClickLabel = "재생 설정 열기",
@@ -636,11 +654,11 @@ fun HomeScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .height(30.dp)
+                                        .heightIn(min = 30.dp)
                                         .clip(RoundedCornerShape(15.dp))
                                         .background(DalbitTheme.colors.glassChip)
                                         .border(1.dp, DalbitTheme.colors.glassBorder, RoundedCornerShape(15.dp))
-                                        .padding(horizontal = 10.dp),
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -669,8 +687,8 @@ fun HomeScreen(
 
             AnimatedVisibility(
                 visible = capsuleActuallyVisible,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(200)),
+                enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)),
+                exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(200)),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
                 Box(
@@ -884,8 +902,12 @@ fun HomeScreen(
                         }
                     },
                     recent = recent,
+                    recentSort = recentSort,
+                    onSelectRecentSort = onSelectRecentSort,
                     onOpenRecent = onOpenRecent,
                     onRemoveRecent = onRemoveRecent,
+                    onHideRecent = onHideRecent,
+                    onRestoreRecent = onRestoreRecent,
                     onOpenDevice = onOpenVideo,
                     servers = nasServers,
                     onAddServer = { folderEditor = FolderEditor.Add },
@@ -898,12 +920,15 @@ fun HomeScreen(
                         onNasOpenPin(pin.serverId, pin.path)
                     },
                     onRemovePin = { pin -> onNasRemovePin(pin.serverId, pin.path) },
+                    onRestorePin = { pin -> onNasRestorePin(pin.serverId, pin.path) },
                     folderContent = { contentModifier ->
                         val browser = nasBrowser
                         if (browser != null) {
                             NasBrowserPane(
                                 browser = browser,
                                 pinned = nasPins.any { it.serverId == browser.server.id && it.path == browser.path },
+                                folderSort = folderSort,
+                                onSelectFolderSort = onSelectFolderSort,
                                 onGoUp = onNasGoUp,
                                 onTogglePin = onNasTogglePin,
                                 onOpenPath = onNasOpenPath,

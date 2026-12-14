@@ -1,7 +1,6 @@
 package app.dalbit.player.ui.library
 
 import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
@@ -43,6 +42,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDrawerState
@@ -64,7 +68,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,11 +80,15 @@ import app.dalbit.player.R
 import app.dalbit.player.data.FolderPin
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.RecentMedia
+import app.dalbit.player.playback.RecentOrder
+import app.dalbit.player.playback.RecentSortSpec
 import app.dalbit.player.ui.components.DalbitIconButton
 import app.dalbit.player.ui.components.LocalLibraryBackdrop
+import app.dalbit.player.ui.components.dalbitFocusRing
 import app.dalbit.player.ui.components.liquidGlass
 import app.dalbit.player.ui.components.rememberThumbnail
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.LocalReduceMotion
 import app.dalbit.player.update.UpdateState
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -108,8 +115,12 @@ fun LibraryScreen(
     destination: LibraryDestination,
     onNavigate: (LibraryDestination) -> Unit,
     recent: List<RecentMedia>,
+    recentSort: RecentSortSpec = RecentSortSpec(RecentOrder.Recent, RecentOrder.Recent.defaultDirection),
+    onSelectRecentSort: (RecentOrder) -> Unit = {},
     onOpenRecent: (RecentMedia) -> Unit,
     onRemoveRecent: (String) -> Unit,
+    onHideRecent: (String) -> Unit = onRemoveRecent,
+    onRestoreRecent: (String) -> Unit = {},
     onOpenDevice: () -> Unit,
     servers: List<SmbServer>,
     onAddServer: () -> Unit,
@@ -119,6 +130,7 @@ fun LibraryScreen(
     pins: List<FolderPin>,
     onOpenPin: (FolderPin) -> Unit,
     onRemovePin: (FolderPin) -> Unit,
+    onRestorePin: (FolderPin) -> Unit = {},
     folderContent: @Composable (Modifier) -> Unit,
     thumbnailCacheBytes: Long,
     onClearThumbnails: () -> Unit,
@@ -134,11 +146,46 @@ fun LibraryScreen(
     sidebarCollapsed: Boolean = false,
     onToggleSidebarCollapsed: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val reduceMotion = remember(context) {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    val reduceMotion = LocalReduceMotion.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
+    val removeRecentWithUndo: (String) -> Unit = { key ->
+        onHideRecent(key)
+        snackbarScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "목록에서 뺐습니다",
+                actionLabel = "실행 취소",
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onRestoreRecent(key)
+            } else {
+                onRemoveRecent(key)
+            }
+        }
     }
-    val content: @Composable (Modifier) -> Unit = { contentModifier ->
+    val removePinWithUndo: (FolderPin) -> Unit = { pin ->
+        onRemovePin(pin)
+        snackbarScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "고정을 해제했습니다",
+                actionLabel = "실행 취소",
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onRestorePin(pin)
+            }
+        }
+    }
+    val showMessage: (String) -> Unit = { msg ->
+        snackbarScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
+        }
+    }
+    val content: @Composable (Modifier, Boolean) -> Unit = { contentModifier, showPaneTitle ->
         AnimatedContent(
             targetState = destination,
             transitionSpec = {
@@ -155,17 +202,23 @@ fun LibraryScreen(
                 LibraryDestination.ContinueWatching -> ContinueWatchingPane(
                     recent = recent,
                     servers = servers,
+                    recentSort = recentSort,
+                    onSelectRecentSort = onSelectRecentSort,
                     onOpenRecent = onOpenRecent,
-                    onRemoveRecent = onRemoveRecent,
+                    onRemoveRecent = removeRecentWithUndo,
                     onOpenDevice = onOpenDevice,
                     onAddServer = onAddServer,
+                    showTitle = showPaneTitle,
                     modifier = Modifier.fillMaxSize(),
                 )
                 is LibraryDestination.Folder -> folderContent(Modifier.fillMaxSize())
                 LibraryDestination.Settings -> SettingsPane(
                     settings = settings,
                     thumbnailCacheBytes = thumbnailCacheBytes,
-                    onClearThumbnails = onClearThumbnails,
+                    onClearThumbnails = {
+                        onClearThumbnails()
+                        showMessage("썸네일 캐시를 비웠습니다")
+                    },
                     onOpenLicenses = onOpenLicenses,
                     updateState = updateState,
                     onCheckUpdate = onCheckUpdate,
@@ -173,6 +226,8 @@ fun LibraryScreen(
                     onInstallUpdate = onInstallUpdate,
                     onOpenInstallPermission = onOpenInstallPermission,
                     onCancelUpdateInstall = onCancelUpdateInstall,
+                    showTitle = showPaneTitle,
+                    onShowMessage = showMessage,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -187,6 +242,7 @@ fun LibraryScreen(
         }
         val ambientBitmap by rememberThumbnail(ambientThumbnailPath)
         val bgColor = MaterialTheme.colorScheme.background
+        val isDark = DalbitTheme.colors.isDark
 
         Box(Modifier.fillMaxSize().layerBackdrop(libraryBackdrop)) {
             Box(Modifier.fillMaxSize().background(bgColor))
@@ -200,7 +256,7 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .fillMaxHeight(0.62f)
                         .blur(64.dp)
-                        .alpha(0.24f),
+                        .alpha(if (isDark) 0.24f else 0.18f),
                 )
                 Box(
                     Modifier
@@ -208,8 +264,8 @@ fun LibraryScreen(
                         .fillMaxHeight(0.65f)
                         .background(
                             Brush.verticalGradient(
-                                0f to bgColor.copy(alpha = 0.42f),
-                                0.55f to bgColor.copy(alpha = 0.84f),
+                                0f to bgColor.copy(alpha = if (isDark) 0.42f else 0.48f),
+                                0.55f to bgColor.copy(alpha = if (isDark) 0.84f else 0.88f),
                                 1f to bgColor,
                             ),
                         ),
@@ -226,7 +282,7 @@ fun LibraryScreen(
                 )
                 val sidebarShape = RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
                 Box(Modifier.fillMaxSize()) {
-                    content(Modifier.fillMaxSize().padding(start = animatedWidth).safeDrawingPadding())
+                    content(Modifier.fillMaxSize().padding(start = animatedWidth).safeDrawingPadding(), true)
                     Box(
                         Modifier
                             .align(Alignment.CenterStart)
@@ -235,11 +291,11 @@ fun LibraryScreen(
                             .liquidGlass(
                                 backdrop = libraryBackdrop,
                                 shape = sidebarShape,
-                                tint = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.68f),
+                                tint = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDark) 0.68f else 0.74f),
                                 blurRadius = 28.dp,
                                 refractionHeight = 10.dp,
                                 refractionAmount = 20.dp,
-                                subtleHighlight = true,
+                                subtleHighlight = isDark,
                             )
                             .clipToBounds()
                     ) {
@@ -254,7 +310,7 @@ fun LibraryScreen(
                                 onEditServer = onEditServer,
                                 onRemoveServer = onRemoveServer,
                                 onOpenPin = onOpenPin,
-                                onRemovePin = onRemovePin,
+                                onRemovePin = removePinWithUndo,
                                 onExpand = onToggleSidebarCollapsed,
                                 modifier = Modifier.safeDrawingPadding(),
                             )
@@ -271,7 +327,7 @@ fun LibraryScreen(
                                 onRemoveServer = onRemoveServer,
                                 pins = pins,
                                 onOpenPin = onOpenPin,
-                                onRemovePin = onRemovePin,
+                                onRemovePin = removePinWithUndo,
                                 onCollapse = onToggleSidebarCollapsed,
                                 modifier = Modifier.requiredWidth(DrawerWidth).safeDrawingPadding(),
                             )
@@ -310,11 +366,16 @@ fun LibraryScreen(
                                 onRemoveServer = { closeThen { onRemoveServer(it) } },
                                 pins = pins,
                                 onOpenPin = { closeThen { onOpenPin(it) } },
-                                onRemovePin = { closeThen { onRemovePin(it) } },
+                                onRemovePin = { closeThen { removePinWithUndo(it) } },
                             )
                         }
                     },
                 ) {
+                    val topTitle = when (destination) {
+                        LibraryDestination.ContinueWatching -> "이어서 보기"
+                        is LibraryDestination.Folder -> servers.firstOrNull { it.id == destination.serverId }?.name ?: "네트워크 폴더"
+                        LibraryDestination.Settings -> "설정"
+                    }
                     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp),
@@ -325,11 +386,33 @@ fun LibraryScreen(
                                 contentDescription = "메뉴 열기",
                                 onClick = { scope.launch { drawerState.open() } },
                             )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = topTitle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        content(Modifier.weight(1f).fillMaxWidth())
+                        content(Modifier.weight(1f).fillMaxWidth(), false)
                     }
                 }
             }
+        }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .safeDrawingPadding()
+                .padding(16.dp),
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                actionColor = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }
@@ -503,7 +586,7 @@ private fun LibraryDrawer(
     }
 }
 
-/** Collapsed 72 dp navigation rail for large screens; long-press menus stay available on servers and pins. */
+/** Collapsed 60 dp navigation rail for large screens; long-press menus stay available on servers and pins. */
 @Composable
 private fun LibraryRail(
     destination: LibraryDestination,
@@ -530,6 +613,7 @@ private fun LibraryRail(
             modifier = Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(12.dp))
+                .dalbitFocusRing(RoundedCornerShape(12.dp))
                 .clickable(role = Role.Button, onClickLabel = "사이드바 펼치기", onClick = onExpand),
             contentAlignment = Alignment.Center,
         ) {
@@ -552,7 +636,7 @@ private fun LibraryRail(
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             RailIconButton(
                 icon = R.drawable.ic_schedule,
@@ -668,6 +752,7 @@ private fun RailIconButton(
         modifier = Modifier
             .size(48.dp)
             .clip(railShape)
+            .dalbitFocusRing(railShape)
             .combinedClickable(
                 role = Role.Tab,
                 onClick = onClick,
@@ -684,13 +769,13 @@ private fun RailIconButton(
             modifier = Modifier
                 .size(40.dp)
                 .clip(railShape)
-                .background(if (selected) Color.White.copy(alpha = 0.09f) else Color.Transparent),
+                .background(if (selected) DalbitTheme.colors.sidebarSelectionFill else Color.Transparent),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painterResource(icon),
                 contentDescription = null,
-                tint = if (selected) Color.White else colors.onSurfaceVariant,
+                tint = if (selected) colors.onSurface else colors.onSurfaceVariant,
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -713,12 +798,13 @@ private fun DrawerRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val rowShape = RoundedCornerShape(8.dp)
-    val content = if (selected) Color.White else colors.onSurfaceVariant
+    val content = if (selected) colors.onSurface else colors.onSurfaceVariant
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(rowShape)
+            .dalbitFocusRing(rowShape)
             .combinedClickable(
                 role = Role.Tab,
                 onClick = onClick,
@@ -734,7 +820,7 @@ private fun DrawerRow(
                 .fillMaxWidth()
                 .heightIn(min = 38.dp)
                 .clip(rowShape)
-                .background(if (selected) Color.White.copy(alpha = 0.09f) else Color.Transparent)
+                .background(if (selected) DalbitTheme.colors.sidebarSelectionFill else Color.Transparent)
                 .padding(start = 10.dp, end = if (trailing != null) 2.dp else 10.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -742,7 +828,7 @@ private fun DrawerRow(
             Icon(
                 painterResource(icon),
                 contentDescription = null,
-                tint = if (selected) Color.White else colors.onSurfaceVariant,
+                tint = if (selected) colors.onSurface else colors.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
             Column(Modifier.weight(1f)) {
@@ -758,7 +844,7 @@ private fun DrawerRow(
                 if (supporting != null) {
                     Text(
                         supporting,
-                        color = if (selected) Color.White.copy(alpha = 0.72f) else DalbitTheme.colors.textTertiary,
+                        color = if (selected) colors.onSurfaceVariant else DalbitTheme.colors.textTertiary,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

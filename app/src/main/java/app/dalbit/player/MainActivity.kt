@@ -303,6 +303,12 @@ class MainActivity : ComponentActivity() {
                 currentBrightness = ::currentBrightness,
                 inPip = inPip.value,
                 onEnterPip = if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) ::enterPip else null,
+                onEffectiveThemeChanged = { dark ->
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !dark
+                        isAppearanceLightNavigationBars = !dark
+                    }
+                },
             )
         }
 

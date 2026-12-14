@@ -58,9 +58,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -78,8 +80,11 @@ import app.dalbit.player.data.FolderProtocol
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.data.uriFor
 import app.dalbit.player.net.SmbEntry
+import app.dalbit.player.playback.FolderSort
+import app.dalbit.player.playback.FolderSortSpec
 import app.dalbit.player.playback.RecentMedia
 import app.dalbit.player.playback.VideoFiles
+import app.dalbit.player.playback.sortFolderEntries
 import app.dalbit.player.ui.components.ControlCapsule
 import app.dalbit.player.ui.components.DalbitIconButton
 import app.dalbit.player.ui.components.DangerPillButton
@@ -91,7 +96,8 @@ import app.dalbit.player.ui.components.ListDivider
 import app.dalbit.player.ui.components.LocalLibraryBackdrop
 import app.dalbit.player.ui.components.PrimaryPillButton
 import app.dalbit.player.ui.components.SecondaryPillButton
-import app.dalbit.player.ui.components.SegmentedChoice
+import app.dalbit.player.ui.components.SortSegmentedChoice
+import app.dalbit.player.ui.components.dalbitFocusRing
 import app.dalbit.player.ui.components.liquidGlass
 import app.dalbit.player.ui.library.displayMediaTitle
 import app.dalbit.player.ui.theme.DalbitTheme
@@ -126,9 +132,6 @@ fun SmbServer.locationLabel(): String = when (protocol) {
     FolderProtocol.SMB -> if (port == 445) "SMB · $host" else "SMB · $host:$port"
     FolderProtocol.WEBDAV -> "WebDAV · $host:$port"
 }
-
-/** Local order of one folder listing; the server listing itself is never requested again. */
-private enum class FolderSort(val label: String) { Name("이름"), Size("크기") }
 
 /** Fixed status column width so the header and the rows line up. */
 private val BrowserStatusWidth = 120.dp
@@ -178,6 +181,8 @@ internal fun findFolderResumeCandidate(
 fun NasBrowserPane(
     browser: NasBrowserState,
     pinned: Boolean,
+    folderSort: FolderSortSpec = FolderSortSpec(FolderSort.Name, FolderSort.Name.defaultDirection),
+    onSelectFolderSort: (FolderSort) -> Unit = {},
     onGoUp: () -> Unit,
     onTogglePin: () -> Unit,
     onOpenPath: (String) -> Unit,
@@ -189,10 +194,13 @@ fun NasBrowserPane(
     modifier: Modifier = Modifier,
 ) {
     val error = browser.error
-    var sort by remember(browser.server.id) { mutableStateOf(FolderSort.Name) }
     var searchOpen by remember(browser.server.id, browser.path) { mutableStateOf(false) }
     var searchQuery by remember(browser.server.id, browser.path) { mutableStateOf("") }
     var unwatchedOnly by remember(browser.server.id, browser.path) { mutableStateOf(false) }
+    val searchFocusRequester = remember(browser.server.id, browser.path) { FocusRequester() }
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) searchFocusRequester.requestFocus()
+    }
     val steps = remember(browser.server.name, browser.path) {
         listOf(browser.server.name) + browser.path.split('/').filter { it.isNotEmpty() }
     }
@@ -201,17 +209,23 @@ fun NasBrowserPane(
     val videos = remember(browser.entries) {
         browser.entries.filter { !it.isDirectory && subtitleExtension(it.name) == null }
     }
-    val orderedFolders = remember(folders) {
-        folders.sortedWith(compareBy(VideoFiles.naturalOrder) { it.name })
+    // Folders report no size, so 크기 only reorders videos; without two sized videos the choice is dead.
+    val sizedVideos = remember(videos) { videos.count { it.size > 0 } }
+    val sortOptions = remember(sizedVideos) {
+        if (sizedVideos >= 2) FolderSort.entries.toList() else listOf(FolderSort.Name)
     }
-    val orderedVideos = remember(videos, sort) {
-        when (sort) {
-            FolderSort.Name -> videos.sortedWith(compareBy(VideoFiles.naturalOrder) { it.name })
-            FolderSort.Size -> videos.sortedWith(
-                compareByDescending<SmbEntry> { it.size }.thenBy(VideoFiles.naturalOrder) { it.name },
-            )
-        }
+    // A saved 크기 choice stays saved while only 이름 is offered; it is not rewritten unless tapped.
+    val shownFolderSort = if (sortOptions.contains(folderSort.key)) {
+        folderSort
+    } else {
+        FolderSortSpec(FolderSort.Name, FolderSort.Name.defaultDirection)
     }
+    // The server listing itself is never requested again; only the local order changes.
+    val sortedEntries = remember(folders, videos, shownFolderSort) {
+        sortFolderEntries(folders, videos, shownFolderSort, nameOf = { it.name }, sizeOf = { it.size })
+    }
+    val orderedFolders = sortedEntries.folders
+    val orderedVideos = sortedEntries.videos
     val naturalVideos = remember(videos) {
         videos.sortedWith(compareBy(VideoFiles.naturalOrder) { it.name })
     }
@@ -231,9 +245,6 @@ fun NasBrowserPane(
         val matchesUnwatched = !unwatchedOnly || progressFor(browser.entryUri(entry))?.completed != true
         matchesQuery && matchesUnwatched
     }
-    // Folders report no size, so 크기 only reorders videos; without two sized videos the choice is dead.
-    val sizedVideos = remember(videos) { videos.count { it.size > 0 } }
-
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val horizontal = if (maxWidth >= 600.dp) 40.dp else 24.dp
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = horizontal, vertical = 24.dp)) {
@@ -241,13 +252,14 @@ fun NasBrowserPane(
             steps = steps,
             showBack = browser.path.isNotEmpty(),
             backEnabled = !browser.loading,
-            sort = sort,
-            showSort = error == null && sizedVideos >= 2,
+            sort = shownFolderSort,
+            sortOptions = sortOptions,
+            showSort = error == null && browser.entries.size >= 2,
             showSearch = error == null && browser.entries.isNotEmpty(),
             searchOpen = searchOpen,
             pinned = pinned,
             onGoUp = onGoUp,
-            onSort = { sort = it },
+            onSort = onSelectFolderSort,
             onToggleSearch = {
                 if (searchOpen) {
                     searchQuery = ""
@@ -279,6 +291,7 @@ fun NasBrowserPane(
                         unwatchedOnly = false
                         searchOpen = false
                     },
+                    focusRequester = searchFocusRequester,
                     modifier = Modifier.weight(1f),
                 )
                 if (hasWatched && videos.isNotEmpty()) {
@@ -290,10 +303,38 @@ fun NasBrowserPane(
             }
         }
         when {
-            browser.loading -> LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            browser.loading -> Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                repeat(5) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        )
+                    }
+                    ListDivider()
+                }
+            }
 
             error != null -> EmptyState(
                 title = "${browser.server.name}에 연결할 수 없습니다",
@@ -342,7 +383,7 @@ fun NasBrowserPane(
                 BrowserListHeader()
                 // Keyed rows keep the old first row in view after a re-sort; show the new order from its top.
                 val listState = rememberLazyListState()
-                LaunchedEffect(sort, trimmedQuery, unwatchedOnly) { listState.scrollToItem(0) }
+                LaunchedEffect(shownFolderSort, trimmedQuery, unwatchedOnly) { listState.scrollToItem(0) }
                 LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     items(visibleFolders, key = { "d:${it.name}" }) { entry ->
                         BrowserRow(
@@ -386,7 +427,8 @@ private fun BrowserPathRow(
     steps: List<String>,
     showBack: Boolean,
     backEnabled: Boolean,
-    sort: FolderSort,
+    sort: FolderSortSpec,
+    sortOptions: List<FolderSort>,
     showSort: Boolean,
     showSearch: Boolean,
     searchOpen: Boolean,
@@ -478,12 +520,14 @@ private fun BrowserPathRow(
             tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
         )
         if (showSort) {
-            SegmentedChoice(
-                options = FolderSort.entries,
-                selected = sort,
+            val sortWidth = if (LocalDensity.current.fontScale >= 1.25f) 184.dp else 148.dp
+            SortSegmentedChoice(
+                options = sortOptions,
+                selected = sort.key,
+                direction = sort.direction,
                 label = { it.label },
                 onSelect = onSort,
-                modifier = Modifier.padding(start = 12.dp).width(140.dp),
+                modifier = Modifier.padding(start = 12.dp).width(sortWidth),
             )
         }
     }
@@ -497,12 +541,13 @@ private fun UnwatchedFilterPill(selected: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .heightIn(min = 48.dp)
             .clip(shape)
+            .dalbitFocusRing(shape)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .height(34.dp)
+                .heightIn(min = 34.dp)
                 .liquidGlass(
                     backdrop = backdrop,
                     shape = shape,
@@ -512,7 +557,7 @@ private fun UnwatchedFilterPill(selected: Boolean, onClick: () -> Unit) {
                     refractionHeight = 4.dp,
                     refractionAmount = 10.dp,
                 )
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(

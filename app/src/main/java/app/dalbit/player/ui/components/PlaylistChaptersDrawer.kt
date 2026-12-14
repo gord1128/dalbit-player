@@ -1,6 +1,8 @@
 package app.dalbit.player.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -8,6 +10,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +60,7 @@ import app.dalbit.player.playback.MediaChapter
 import app.dalbit.player.playback.RecentMedia
 import app.dalbit.player.ui.library.displayMediaTitle
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.LocalReduceMotion
 import app.dalbit.player.ui.theme.TimecodeStyle
 
 private enum class PlaylistDrawerTab(val label: String) {
@@ -93,38 +99,83 @@ fun PlaylistChaptersDrawer(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val bottomSheetMode = maxWidth < 600.dp
+        val reduceMotion = LocalReduceMotion.current
+        val dismissDragPx = with(LocalDensity.current) { 72.dp.toPx() }
         AnimatedVisibility(
             visible = isOpen && activeTab != null,
-            enter = if (bottomSheetMode) slideInVertically(initialOffsetY = { it }) else slideInHorizontally(initialOffsetX = { it }),
-            exit = if (bottomSheetMode) slideOutVertically(targetOffsetY = { it }) else slideOutHorizontally(targetOffsetX = { it }),
+            enter = when {
+                reduceMotion -> EnterTransition.None
+                bottomSheetMode -> slideInVertically(initialOffsetY = { it })
+                else -> slideInHorizontally(initialOffsetX = { it })
+            },
+            exit = when {
+                reduceMotion -> ExitTransition.None
+                bottomSheetMode -> slideOutVertically(targetOffsetY = { it })
+                else -> slideOutHorizontally(targetOffsetX = { it })
+            },
             modifier = Modifier.align(if (bottomSheetMode) Alignment.BottomCenter else Alignment.CenterEnd),
         ) {
             val sheetShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
             val panelBody: @Composable (Modifier) -> Unit = { colModifier ->
+                var sheetDragY by remember(isOpen) { mutableFloatStateOf(0f) }
                 Column(modifier = colModifier) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .then(
+                                if (bottomSheetMode) {
+                                    Modifier.pointerInput(isOpen, dismissDragPx) {
+                                        detectVerticalDragGestures(
+                                            onDragStart = { sheetDragY = 0f },
+                                            onDragEnd = {
+                                                if (sheetDragY >= dismissDragPx) onClose()
+                                                sheetDragY = 0f
+                                            },
+                                            onDragCancel = { sheetDragY = 0f },
+                                        ) { _, dragAmount ->
+                                            if (dragAmount > 0f) sheetDragY += dragAmount
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
-                        Text(
-                            text = when {
-                                availableTabs.size > 1 -> "목록"
-                                activeTab == PlaylistDrawerTab.Episodes -> "회차 목록"
-                                else -> "챕터"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        DalbitIconButton(
-                            icon = R.drawable.ic_close,
-                            contentDescription = "목록 닫기",
-                            onClick = onClose,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            iconSize = 20,
-                        )
+                        if (bottomSheetMode) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(top = 10.dp, bottom = 2.dp)
+                                    .width(36.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(MaterialTheme.colorScheme.outlineVariant),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 20.dp, end = 8.dp, top = if (bottomSheetMode) 6.dp else 12.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = when {
+                                    availableTabs.size > 1 -> "목록"
+                                    activeTab == PlaylistDrawerTab.Episodes -> "회차 목록"
+                                    else -> "챕터"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            DalbitIconButton(
+                                icon = R.drawable.ic_close,
+                                contentDescription = "목록 닫기",
+                                onClick = onClose,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                iconSize = 20,
+                            )
+                        }
                     }
 
                     if (availableTabs.size > 1 && activeTab != null) {

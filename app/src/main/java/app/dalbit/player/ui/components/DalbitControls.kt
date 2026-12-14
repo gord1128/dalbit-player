@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -37,11 +38,17 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.painterResource
@@ -63,14 +70,22 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 
 /*
- * The only button, selection and row grammar the app uses (see docs/superpowers/plans/
- * 2026-12-09-redesign-iina-dark-material.md §3): light pill (primary), translucent pill (secondary),
- * text button, bare icon button; one segmented control; grouped rows with dividers.
+ * Shared button, selection, and grouped-row primitives aligned with DESIGN.md: filled primary pill,
+ * translucent secondary pill, text button, bare icon button, Liquid Glass segmented choice, and
+ * 1 px-divided grouped sections.
  */
 
 private val ButtonShape = RoundedCornerShape(10.dp)
 private val SegmentedTrackShape = RoundedCornerShape(8.dp)
 private val SegmentedActiveShape = RoundedCornerShape(6.dp)
+
+/** Draws a high-contrast focus ring for keyboard and D-pad navigation. */
+fun Modifier.dalbitFocusRing(shape: Shape): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    val ringColor = MaterialTheme.colorScheme.primary
+    onFocusChanged { focused = it.isFocused }
+        .then(if (focused) Modifier.border(2.dp, ringColor, shape) else Modifier)
+}
 
 /** Ambient artwork backdrop captured by LibraryScreen for real-time Liquid Glass surfaces. */
 val LocalLibraryBackdrop = staticCompositionLocalOf<Backdrop?> { null }
@@ -125,15 +140,16 @@ private fun Pill(
         modifier = modifier
             .sizeIn(minHeight = 48.dp)
             .clip(ButtonShape)
+            .dalbitFocusRing(ButtonShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
-                .height(40.dp)
+                .heightIn(min = 40.dp)
                 .clip(ButtonShape)
                 .background(if (enabled) background else background.copy(alpha = background.alpha * 0.4f))
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
@@ -168,7 +184,7 @@ fun SecondaryPillButton(
     @DrawableRes leadingIcon: Int? = null,
     enabled: Boolean = true,
 ) = Pill(
-    text, onClick, DalbitTheme.colors.glassFill, DalbitTheme.colors.onGlassPrimary,
+    text, onClick, DalbitTheme.colors.glassFill, MaterialTheme.colorScheme.onSurface,
     modifier, leadingIcon, enabled,
 )
 
@@ -193,8 +209,9 @@ fun SkipButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier)
             .clip(shape)
             .background(if (pressed) DalbitTheme.colors.onGlassPrimary else DalbitTheme.colors.glassChip)
             .border(1.dp, DalbitTheme.colors.onGlassSecondary, shape)
+            .dalbitFocusRing(shape)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 22.dp),
+            .padding(horizontal = 22.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -219,16 +236,17 @@ fun OverlayPillButton(
         modifier = modifier
             .sizeIn(minHeight = 48.dp)
             .clip(ButtonShape)
+            .dalbitFocusRing(ButtonShape)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
-                .height(40.dp)
+                .heightIn(min = 40.dp)
                 .clip(ButtonShape)
                 .background(DalbitTheme.colors.glassChip)
                 .border(1.dp, DalbitTheme.colors.glassBorderStrong, ButtonShape)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -255,6 +273,7 @@ fun DalbitIconButton(
         modifier = modifier
             .size(48.dp)
             .clip(CircleShape)
+            .dalbitFocusRing(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = contentDescription, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -267,7 +286,7 @@ fun DalbitIconButton(
     }
 }
 
-/** The one selection control: slim 34 dp track inside a 48 dp touch target, refracting ambient glass when present. */
+/** The one selection control: font-scale-safe track inside a 48 dp touch target, refracting ambient glass when present. */
 @Composable
 fun <T> SegmentedChoice(
     options: List<T>,
@@ -278,17 +297,19 @@ fun <T> SegmentedChoice(
 ) {
     val backdrop = LocalLibraryBackdrop.current
     Box(
-        modifier = modifier.height(48.dp),
+        modifier = modifier
+            .height(IntrinsicSize.Min)
+            .heightIn(min = 48.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
+                .matchParentSize()
+                .padding(vertical = 7.dp)
                 .liquidGlass(
                     backdrop = backdrop,
                     shape = SegmentedTrackShape,
-                    tint = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (backdrop != null) 0.72f else 1f),
+                    tint = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (backdrop != null) 0.78f else 1f),
                     blurRadius = 16.dp,
                     refractionHeight = 6.dp,
                     refractionAmount = 12.dp,
@@ -308,18 +329,21 @@ fun <T> SegmentedChoice(
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(SegmentedActiveShape)
+                        .dalbitFocusRing(SegmentedActiveShape)
                         .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(option) }),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(28.dp)
+                            .padding(vertical = 10.dp)
+                            .heightIn(min = 28.dp)
                             .clip(SegmentedActiveShape)
                             .then(
                                 if (isSelected) Modifier.background(MaterialTheme.colorScheme.primaryContainer)
                                 else Modifier,
-                            ),
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -331,7 +355,7 @@ fun <T> SegmentedChoice(
                                 fontFeatureSettings = "tnum",
                             ),
                             maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 8.dp),
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -570,6 +594,7 @@ fun InlineSearchField(
     placeholder: String,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
 ) {
     TextField(
         value = query,
@@ -611,6 +636,8 @@ fun InlineSearchField(
             disabledIndicatorColor = Color.Transparent,
             cursorColor = MaterialTheme.colorScheme.primary,
         ),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
     )
 }

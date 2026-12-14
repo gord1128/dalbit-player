@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: "달빛 (Dalbit)"
-description: "Pure Cinema Darkroom & Liquid Glass — 영상만 색을 가지는 태블릿 어두운 방용 무채색 미디어 플레이어"
+description: "Pure Cinema Darkroom & Daylight Liquid Glass — 라이브러리·설정에서 시스템/다크/라이트를 지원하며 영상 재생 화면은 어둡게 유지하는 태블릿 미디어 플레이어"
 colors:
   primary: "#EFE3C8"
   on-primary: "#121215"
@@ -85,15 +85,15 @@ typography:
     letterSpacing: "0.1px"
   label-small:
     fontFamily: "Roboto, 'Noto Sans KR', sans-serif"
-    fontSize: "11px"
+    fontSize: "12px"
     fontWeight: 500
-    lineHeight: "15px"
+    lineHeight: "16px"
     letterSpacing: "0.2px"
   timecode:
     fontFamily: "Roboto, 'Noto Sans KR', sans-serif"
-    fontSize: "11px"
+    fontSize: "12px"
     fontWeight: 500
-    lineHeight: "15px"
+    lineHeight: "16px"
     letterSpacing: "0.2px"
     fontFeature: '"tnum"'
 rounded:
@@ -151,11 +151,11 @@ components:
     rounded: "{rounded.sm}"
     height: "40px"
   drawer-item-active:
-    backgroundColor: "{colors.primary-container}"
-    textColor: "{colors.primary}"
+    backgroundColor: "rgba(255, 255, 255, 0.09)"
+    textColor: "{colors.on-background}"
     typography: "{typography.label-large}"
-    rounded: "{rounded.pill}"
-    height: "56px"
+    rounded: "{rounded.sm}"
+    height: "48px"
   control-capsule:
     backgroundColor: "{colors.glass-capsule}"
     textColor: "{colors.on-glass-secondary}"
@@ -217,6 +217,8 @@ macOS Finder와 IINA의 촘촘한 구조 위에 라이브러리 사이드바·�
 - **Charcoal Ink** (`on-primary`, `#121215`): 선택된 스위치 썸 등에서 높은 대비를 확보하는 어두운 글자/아이콘 색이다.
 - **Muted Graphite** (`primary-container`, `#26262B`): 세그먼트와 필터 칩의 선택 알약 배경에 쓰는 무채색 톤이다.
 - **Moonlight Accent** (`tertiary`, `#EFE3C8`): `primary`와 통일한 보조 강조 슬롯이다.
+- **테마 모드 (`AppThemeMode`):** 설정 → 화면 → 테마에서 **시스템(기본값) / 다크 / 라이트**를 선택할 수 있으며, 라이브러리·폴더 탐색·설정에만 적용되고 영상 재생 화면(`Loading` / `Ready` / `Ended`) 및 조작 판은 항상 다크로 고정된다.
+- **Daylight Palette (라이트 모드):** 바탕 `#F4F4F7`, 사이드바 `#FAFAFC`(Liquid Glass 틴트), 카드 `#FFFFFF`, 트랙 `#E6E6EC`, 강조 `Deep Moonlight Bronze` (`#7A5D24`, 흰 배경 대비 `>= 4.5:1`), 본문 `#141417`, 보조 텍스트 `#55555F`/`#666672`.
 
 ### Neutral
 - **Theater Black** (`background`, `#0C0C0E`): 홈과 탐색 화면 전체의 기본 바탕색이다.
@@ -252,20 +254,21 @@ macOS Finder와 IINA의 촘촘한 구조 위에 라이브러리 사이드바·�
 - **Body Small** (Regular, 12px, line-height 18px): 파일 크기·자막 정보, 보조 설명, 2열 이어서 보기 부제, 라이선스 원문.
 - **Label Large** (Medium, 14px, line-height 20px): 알약 버튼, 세그먼트, 드로어 항목 라벨.
 - **Label Medium** (Medium, 12px, line-height 16px, tracking +0.1px): 그룹 섹션 머리글(`SectionHeader`).
-- **Label Small / Timecode** (Medium, 11px, line-height 15px, tracking +0.2px): 재생 경과·남은 시간과 HUD 퍼센트(`fontFeatureSettings = "tnum"`).
+- **Label Small / Timecode** (Medium, 12px, line-height 16px, tracking +0.2px): 재생 경과·남은 시간과 HUD 퍼센트(`fontFeatureSettings = "tnum"`).
 
 ### Named Rules
 **The Tabular Timecode Rule.** 초 단위로 바뀌는 모든 재생 시간·남은 시간·스테퍼 수치는 고정폭 숫자(`tnum`)를 강제해 숫자 폭 변화로 레이아웃이 흔들리지 않게 한다.
 
 ## Layout
 
-가로 태블릿(`840dp` 이상, M3 Expanded)을 기준으로 왼쪽 고정 내비게이션 드로어와 오른쪽 콘텐츠 영역으로 2단 분할하고, `840dp` 미만(세로 태블릿·분할 화면)에서는 모달 드로어와 상단 앱 바로 접는다.
+가로 태블릿(`840dp` 이상, M3 Expanded)을 기준으로 왼쪽 고정 내비게이션 드로어와 오른쪽 콘텐츠 영역으로 2단 분할하고, `840dp` 미만(세로 태블릿·분할 화면)에서는 모달 드로어와 상단 앱 바(현재 화면 제목 표시)로 접는다.
 
-- **고정 드로어 너비:** `216dp` (`840dp` 이상에서 상시 표시되며 헤더 토글로 `60dp` 아이콘 레일로 축소 가능, 미만은 햄버거 메뉴로 여는 모달 드로어). 목적지 전환에는 Fade-Through(180ms/120ms) 모션을 쓰고 시스템 애니메이션 축소(`ANIMATOR_DURATION_SCALE == 0`) 시 즉시 전환한다.
-- **콘텐츠 여백:** 넓은 화면은 좌우 `40dp`, 상하 `28dp`; 좁은 화면(`600dp` 미만)은 좌우 `24dp`로 축소해 본문 폭을 확보한다.
+- **고정 드로어 너비:** `216dp` (`840dp` 이상에서 상시 표시되며 헤더 토글로 `60dp` 아이콘 레일로 축소 가능, 미만은 햄버거 메뉴로 여는 모달 드로어). 레일·조작 판 아이콘 사이 간격은 최소 `8dp`를 유지하고, `LocalReduceMotion`(`ANIMATOR_DURATION_SCALE == 0`) 시 전환과 서랍 모션을 즉시 전환한다.
+- **콘텐츠 여백 & 글꼴 확대 대응:** 넓은 화면은 좌우 `40dp`, 상하 `28dp`; 좁은 화면(`600dp` 미만)은 좌우 `24dp`로 축소한다. 알약 버튼·세그먼트(`SegmentedChoice`, `SortSegmentedChoice`)·필터 칩은 고정 높이 대신 `heightIn(min = ...)`을 사용해 시스템 `font_scale 1.3+`에서도 라벨이 잘리지 않으며, 설정 세그먼트는 `fontScale >= 1.25f`에서 세로 적층한다.
 - **이어서 보기 그리드:** 대표 최신 항목은 실제 썸네일이 있을 때만 `232dp` 시네마틱 스포트라이트(`LeadHero`)로 배치하고, 썸네일이 없을 때는 빈 상자 대신 Liquid Glass 한 줄 재개 바(`CompactResumeStrip`)를 쓴다. 나머지 목록은 `parseMediaDisplay`로 작품명·회차를 분리한 프레임리스 `16:9` 포스터 카드 그리드(`>=1060dp` 4열, `>=740dp` 3열, `>=460dp` 2열, 미만 1열, 가로 구분선 없음)로 표시하며 다 본 영상은 최근 정렬에서 하단 섹션으로 분리한다.
-- **재생 조작 판 & 서랍 (`ControlCapsule`, `QuickInspectorDrawer`, `PlaylistChaptersDrawer`):** 조작 판은 `Floating`(중앙 최대 `600dp`)과 `BottomWide`(하단 고정 와이드 바) 두 가지 스타일을 지원한다. 오른쪽 회차·챕터 서랍과 재생 설정 서랍은 `600dp` 이상에서 `380dp` 우측 서랍, `600dp` 미만에서 `68%` 높이 하단 시트로 전환하며 조작 판과 동시에 열리지 않는다.
-- **최소 터치 영역:** 모든 아이콘 버튼, 알약 버튼, 목록 행, 드로어 항목은 최소 `48dp`(그룹 행은 `52dp`, 드로어 항목은 `56dp`) 높이를 확보한다.
+- **재생 조작 판 & 서랍 (`ControlCapsule`, `QuickInspectorDrawer`, `PlaylistChaptersDrawer`):** 조작 판은 `Floating`(중앙 최대 `600dp`)과 `BottomWide`(하단 고정 와이드 바) 두 가지 스타일을 지원한다. 오른쪽 회차·챕터 서랍과 재생 설정 서랍은 `600dp` 이상에서 `380dp` 우측 서랍, `600dp` 미만에서 `68%` 높이 하단 시트(상단 핸들 + 아래로 스와이프 닫기 지원)로 전환하며 조작 판과 동시에 열리지 않는다.
+- **접근성 · 피드백:** 모든 클릭 가능 컴포넌트에 키보드 포커스 링(`dalbitFocusRing`)을 표시하고, `목록에서 빼기`·`고정 해제`·`캐시 비우기`·`로그 복사`는 M3 `Snackbar`(필요 시 `실행 취소` 제공)로 피드백한다.
+- **최소 터치 영역:** 모든 아이콘 버튼, 알약 버튼, 목록 행, 드로어 항목은 최소 `48dp`(그룹 행은 `52dp`) 높이와 `8dp` 이상 간격을 확보한다.
 
 ## Elevation & Depth
 

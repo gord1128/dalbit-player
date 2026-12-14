@@ -1,6 +1,7 @@
 package app.dalbit.player.ui
 
 import android.view.Surface
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -9,9 +10,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import app.dalbit.player.playback.PlaybackState
 import app.dalbit.player.playback.PlayerViewModel
 import app.dalbit.player.ui.library.PlayerSettingsState
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.resolveDarkTheme
 import app.dalbit.player.update.UpdateViewModel
 
 @Composable
@@ -34,6 +37,7 @@ fun DalbitApp(
     /** The window is in picture-in-picture, so every overlay must stay out of the way. */
     inPip: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
+    onEffectiveThemeChanged: (Boolean) -> Unit = {},
 ) {
     val shader by viewModel.shader.collectAsState()
     val shaderFallbackNotice by viewModel.shaderFallbackNotice.collectAsState()
@@ -45,6 +49,9 @@ fun DalbitApp(
     val defaultFit by viewModel.defaultFit.collectAsState()
     val controlBarStyle by viewModel.controlBarStyle.collectAsState()
     val sidebarCollapsed by viewModel.sidebarCollapsed.collectAsState()
+    val folderSort by viewModel.folderSort.collectAsState()
+    val recentSort by viewModel.recentSort.collectAsState()
+    val themeMode by viewModel.themeMode.collectAsState()
     val autoPlayNext by viewModel.autoPlayNext.collectAsState()
     val debugLog by viewModel.debugLog.collectAsState()
     val loopFile by viewModel.loopFile.collectAsState()
@@ -84,7 +91,15 @@ fun DalbitApp(
         updateViewModel.onConfirmationStarted(runCatching { context.startActivity(confirmation) }.isSuccess)
     }
 
-    DalbitTheme {
+    val systemDark = isSystemInDarkTheme()
+    val onPlayerScreen =
+        state is PlaybackState.Loading || state is PlaybackState.Ready || state is PlaybackState.Ended
+    val effectiveDark = resolveDarkTheme(themeMode, systemDark, onPlayerScreen)
+    LaunchedEffect(effectiveDark) {
+        onEffectiveThemeChanged(effectiveDark)
+    }
+
+    DalbitTheme(darkTheme = effectiveDark) {
         Box(Modifier.fillMaxSize()) {
             VideoSurface(
                 onSurfaceCreated = onSurfaceCreated,
@@ -101,6 +116,8 @@ fun DalbitApp(
                 onCloseMedia = viewModel::closeMedia,
                 onOpenRecent = viewModel::openRecent,
                 onRemoveRecent = viewModel::removeRecent,
+                onHideRecent = viewModel::hideRecent,
+                onRestoreRecent = viewModel::restoreRecent,
                 nasServers = nasServers,
                 nasBrowser = nasBrowser,
                 onNasOpenServer = nasViewModel::openServer,
@@ -112,6 +129,7 @@ fun DalbitApp(
                 onNasTogglePin = nasViewModel::togglePin,
                 onNasOpenPin = nasViewModel::openServerAt,
                 onNasRemovePin = nasViewModel::removePin,
+                onNasRestorePin = nasViewModel::addPin,
                 nasPins = nasPins,
                 onNasClose = nasViewModel::closeBrowser,
                 onNasOpenVideo = { uri, name -> viewModel.openMedia(uri, name, persistentAccess = true) },
@@ -168,6 +186,10 @@ fun DalbitApp(
                 controlBarStyle = controlBarStyle,
                 sidebarCollapsed = sidebarCollapsed,
                 onToggleSidebarCollapsed = { viewModel.setSidebarCollapsed(!sidebarCollapsed) },
+                folderSort = folderSort,
+                onSelectFolderSort = viewModel::selectFolderSort,
+                recentSort = recentSort,
+                onSelectRecentSort = viewModel::selectRecentSort,
                 speedBoostActive = speedBoostActive,
                 onSpeedBoostChange = { boosting ->
                     if (boosting) viewModel.startSpeedBoost() else viewModel.endSpeedBoost()
@@ -200,6 +222,7 @@ fun DalbitApp(
                     subtitleScale = subtitleScale,
                     autoPlayNext = autoPlayNext,
                     controlBarStyle = controlBarStyle,
+                    themeMode = themeMode,
                     debugLog = debugLog,
                     loopFile = loopFile,
                     logText = viewModel::debugLogText,
@@ -212,6 +235,7 @@ fun DalbitApp(
                     onSubtitleScaleChange = viewModel::setSubtitleScale,
                     onToggleAutoPlayNext = viewModel::setAutoPlayNext,
                     onSelectControlBarStyle = viewModel::setControlBarStyle,
+                    onSelectThemeMode = viewModel::setThemeMode,
                     onToggleDebugLog = viewModel::setDebugLog,
                     onClearLog = viewModel::clearDebugLog,
                     onToggleLoopFile = viewModel::setLoopFile,

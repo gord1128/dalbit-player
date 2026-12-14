@@ -1,8 +1,9 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <style name="Theme.Dalbit" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#FF0C0C0E</item>
+    <style name="Theme.Dalbit" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF4F4F7</item>
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:navigationBarColor">@android:color/black</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>

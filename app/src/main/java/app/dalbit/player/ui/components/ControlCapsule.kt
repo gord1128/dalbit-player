@@ -120,9 +120,8 @@ fun ControlCapsule(
     }
 
     BoxWithConstraints(modifier = containerModifier) {
-        // 492 dp is the width at which two 48 dp auxiliary buttons still fit beside the 276 dp
-        // transport group; anything narrower drops them to their own row.
-        val narrow = maxWidth < 492.dp
+        // 536 dp keeps 8 dp touch spacing between auxiliary groups and the transport cluster.
+        val narrow = maxWidth < 536.dp
         val controlsSection: @Composable () -> Unit = {
             Row(
                 modifier = Modifier.fillMaxWidth().height(56.dp),
@@ -132,7 +131,7 @@ fun ControlCapsule(
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Start
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
                     ) {
                         SubtitlesButton(
                             enabled = subtitlesEnabled,
@@ -162,7 +161,7 @@ fun ControlCapsule(
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     ) {
                         IconAction(
                             icon = painterResource(R.drawable.ic_lock),
@@ -188,6 +187,7 @@ fun ControlCapsule(
                         onClick = onToggleSubtitles,
                         onLongClick = onOpenSubtitlesTab,
                     )
+                    Spacer(Modifier.width(8.dp))
                     FitButton(
                         fitLabel = fitLabel,
                         onClick = onCycleFit,
@@ -199,6 +199,7 @@ fun ControlCapsule(
                         contentDescription = "화면 잠금",
                         onClick = onLock,
                     )
+                    Spacer(Modifier.width(8.dp))
                     IconAction(
                         icon = painterResource(R.drawable.ic_tune),
                         contentDescription = "재생 설정",
@@ -279,7 +280,7 @@ private fun TransportCluster(
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         EpisodeButton(
             icon = painterResource(R.drawable.ic_skip_previous),
@@ -287,7 +288,6 @@ private fun TransportCluster(
             enabled = hasPrevious,
             onClick = onPrevious,
         )
-        Spacer(Modifier.width(14.dp))
         SeekStep(
             icon = painterResource(R.drawable.ic_replay_10),
             contentDescription = "10초 뒤로",
@@ -299,7 +299,6 @@ private fun TransportCluster(
             contentDescription = "10초 앞으로",
             onClick = { onSeekRelative(10.0) },
         )
-        Spacer(Modifier.width(14.dp))
         EpisodeButton(
             icon = painterResource(R.drawable.ic_skip_next),
             contentDescription = "다음 화",
@@ -316,6 +315,7 @@ private fun PlayButton(playing: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .size(56.dp)
             .clip(CircleShape)
+            .dalbitFocusRing(CircleShape)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -340,6 +340,7 @@ private fun EpisodeButton(
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
+            .dalbitFocusRing(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -359,6 +360,7 @@ private fun SeekStep(icon: Painter, contentDescription: String, onClick: () -> U
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
+            .dalbitFocusRing(CircleShape)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -381,6 +383,7 @@ private fun SubtitlesButton(enabled: Boolean, onClick: () -> Unit, onLongClick: 
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
+            .dalbitFocusRing(CircleShape)
             .combinedClickable(
                 role = Role.Button,
                 onClick = onClick,
@@ -400,9 +403,10 @@ private fun SubtitlesButton(enabled: Boolean, onClick: () -> Unit, onLongClick: 
                 Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 4.dp)
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(DalbitTheme.colors.onGlassPrimary)
+                    .width(14.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(DalbitTheme.colors.videoProgressActive)
             )
         }
     }
@@ -415,6 +419,7 @@ private fun FitButton(fitLabel: String, onClick: () -> Unit, onLongClick: () -> 
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
+            .dalbitFocusRing(CircleShape)
             .combinedClickable(
                 role = Role.Button,
                 onClick = onClick,
@@ -439,6 +444,7 @@ private fun IconAction(icon: Painter, contentDescription: String, onClick: () ->
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
+            .dalbitFocusRing(CircleShape)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

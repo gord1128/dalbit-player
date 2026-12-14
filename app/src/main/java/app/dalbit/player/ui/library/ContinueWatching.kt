@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -55,21 +57,22 @@ import androidx.compose.ui.unit.sp
 import app.dalbit.player.R
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.RecentMedia
-import app.dalbit.player.playback.VideoFiles
+import app.dalbit.player.playback.RecentOrder
+import app.dalbit.player.playback.RecentSortSpec
+import app.dalbit.player.playback.arrangeRecent
 import app.dalbit.player.ui.components.DalbitIconButton
 import app.dalbit.player.ui.components.EmptyState
 import app.dalbit.player.ui.components.InlineSearchField
 import app.dalbit.player.ui.components.LocalLibraryBackdrop
 import app.dalbit.player.ui.components.PrimaryPillButton
 import app.dalbit.player.ui.components.SecondaryPillButton
-import app.dalbit.player.ui.components.SegmentedChoice
+import app.dalbit.player.ui.components.SortSegmentedChoice
+import app.dalbit.player.ui.components.dalbitFocusRing
 import app.dalbit.player.ui.components.liquidGlass
 import app.dalbit.player.ui.components.rememberThumbnail
 import app.dalbit.player.ui.theme.DalbitTheme
 import app.dalbit.player.ui.theme.PaneTitleStyle
 import app.dalbit.player.ui.theme.TimecodeStyle
-
-private enum class RecentOrder(val label: String) { Recent("최근"), Name("이름") }
 
 internal data class ParsedMediaDisplay(val primaryTitle: String, val episodeLabel: String?)
 
@@ -119,8 +122,10 @@ internal fun partitionContinueWatching(
         recent
     } else {
         recent.filter { media ->
+            val location = locationOf(media)
             displayMediaTitle(media.name).contains(trimmed, ignoreCase = true) ||
-                locationOf(media).contains(trimmed, ignoreCase = true)
+                parseMediaDisplay(media.name, location).primaryTitle.contains(trimmed, ignoreCase = true) ||
+                location.contains(trimmed, ignoreCase = true)
         }
     }
     if (filtered.isEmpty()) return ContinueWatchingPartition(null, emptyList(), emptyList())
@@ -137,21 +142,31 @@ internal fun partitionContinueWatching(
 internal fun ContinueWatchingPane(
     recent: List<RecentMedia>,
     servers: List<SmbServer>,
+    recentSort: RecentSortSpec = RecentSortSpec(RecentOrder.Recent, RecentOrder.Recent.defaultDirection),
+    onSelectRecentSort: (RecentOrder) -> Unit = {},
     onOpenRecent: (RecentMedia) -> Unit,
     onRemoveRecent: (String) -> Unit,
     onOpenDevice: () -> Unit,
     onAddServer: () -> Unit,
+    showTitle: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    var order by rememberSaveable { mutableStateOf(RecentOrder.Recent) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) searchFocusRequester.requestFocus()
+    }
     if (recent.isEmpty()) {
         BoxWithConstraints(modifier) {
             val horizontal = if (maxWidth >= 600.dp) 40.dp else 24.dp
-            Column(Modifier.padding(horizontal = horizontal, vertical = 28.dp)) {
-                PaneTitle("이어서 보기")
-                Spacer(Modifier.height(120.dp))
+            Column(Modifier.padding(horizontal = horizontal, vertical = if (showTitle) 28.dp else 12.dp)) {
+                if (showTitle) {
+                    PaneTitle("이어서 보기")
+                    Spacer(Modifier.height(120.dp))
+                } else {
+                    Spacer(Modifier.height(48.dp))
+                }
                 EmptyState(
                     title = "아직 본 영상이 없습니다",
                     body = "이 기기나 네트워크 폴더에서 영상을 열면 여기에서 이어 볼 수 있습니다.",
@@ -173,28 +188,13 @@ internal fun ContinueWatchingPane(
     val allCompleted = remember(partition) {
         (listOfNotNull(partition.lead).filter { it.completed }) + partition.completed
     }
-    // Never render a giant empty placeholder as a hero: pick the newest entry with a real video frame.
-    val heroMedia = if (order == RecentOrder.Recent) {
-        allActive.firstOrNull { !it.thumbnailPath.isNullOrBlank() }
-            ?: allCompleted.firstOrNull { !it.thumbnailPath.isNullOrBlank() }
-    } else {
-        null
+    val layout = remember(allActive, allCompleted, recentSort) {
+        arrangeRecent(allActive, allCompleted, recentSort, { displayMediaTitle(it.name) })
     }
-    val compactLead = if (order == RecentOrder.Recent) {
-        allActive.firstOrNull()?.takeIf { it != heroMedia }
-    } else {
-        null
-    }
-    val activeGridItems = if (order == RecentOrder.Recent) {
-        allActive.filter { it != heroMedia && it != compactLead }
-    } else {
-        (allActive + allCompleted).sortedWith(compareBy(VideoFiles.naturalOrder) { displayMediaTitle(it.name) })
-    }
-    val completedGridItems = if (order == RecentOrder.Recent) {
-        allCompleted.filter { it != heroMedia }
-    } else {
-        emptyList()
-    }
+    val heroMedia = layout.hero
+    val compactLead = layout.compactLead
+    val activeGridItems = layout.activeGrid
+    val completedGridItems = layout.completedGrid
     BoxWithConstraints(modifier) {
         val columns = when {
             maxWidth >= 1060.dp -> 4
@@ -203,14 +203,16 @@ internal fun ContinueWatchingPane(
             else -> 1
         }
         val horizontal = if (maxWidth >= 600.dp) 36.dp else 20.dp
+        val fontScale = LocalDensity.current.fontScale
+        val stackHeader = maxWidth < 460.dp || fontScale >= 1.25f
+        val sortChoiceWidth = if (fontScale >= 1.25f) 184.dp else 148.dp
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 24.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = horizontal, end = horizontal, top = if (showTitle) 24.dp else 8.dp, bottom = 32.dp),
         ) {
             item(key = "title") {
                 Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        PaneTitle("이어서 보기", Modifier.weight(1f))
+                    val headerActions: @Composable () -> Unit = {
                         if (recent.size >= 4) {
                             DalbitIconButton(
                                 icon = R.drawable.ic_search,
@@ -227,13 +229,28 @@ internal fun ContinueWatchingPane(
                             )
                             Spacer(Modifier.width(4.dp))
                         }
-                        SegmentedChoice(
+                        SortSegmentedChoice(
                             options = RecentOrder.entries,
-                            selected = order,
+                            selected = recentSort.key,
+                            direction = recentSort.direction,
                             label = { it.label },
-                            onSelect = { order = it },
-                            modifier = Modifier.width(140.dp),
+                            onSelect = onSelectRecentSort,
+                            modifier = Modifier.width(sortChoiceWidth),
                         )
+                    }
+                    if (stackHeader && showTitle) {
+                        PaneTitle("이어서 보기")
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) { headerActions() }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (showTitle) PaneTitle("이어서 보기", Modifier.weight(1f))
+                            else Spacer(Modifier.weight(1f))
+                            headerActions()
+                        }
                     }
                     if (searchOpen) {
                         Spacer(Modifier.height(12.dp))
@@ -245,6 +262,7 @@ internal fun ContinueWatchingPane(
                                 searchQuery = ""
                                 searchOpen = false
                             },
+                            focusRequester = searchFocusRequester,
                         )
                     }
                 }
@@ -395,7 +413,8 @@ private fun LeadHero(media: RecentMedia, location: String, onOpen: () -> Unit, o
             .fillMaxWidth()
             .height(232.dp)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .dalbitFocusRing(shape)
             .combinedClickable(
                 role = Role.Button,
                 onClickLabel = action,
@@ -404,27 +423,70 @@ private fun LeadHero(media: RecentMedia, location: String, onOpen: () -> Unit, o
                 onLongClickLabel = "목록에서 빼기",
             ),
     ) {
-        thumbnail?.let {
-            Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        DalbitTheme(darkTheme = true) {
+            Box(Modifier.fillMaxSize()) {
+                thumbnail?.let {
+                    Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.horizontalGradient(
+                            0f to Color.Black.copy(alpha = 0.78f),
+                            0.5f to Color.Black.copy(alpha = 0.28f),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0.2f to Color.Transparent,
+                            0.7f to Color.Black.copy(alpha = 0.45f),
+                            1f to Color.Black.copy(alpha = 0.85f),
+                        ),
+                    ),
+                )
+                Row(
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (media.completed) "다시 보기" else "이어서 재생",
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(bottom = 3.dp),
+                        )
+                        Text(
+                            parsed.primaryTitle,
+                            color = DalbitTheme.colors.onGlassPrimary,
+                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            cardSubtitle(media, location, parsed, DalbitTheme.colors.onGlassPrimary, DalbitTheme.colors.onGlassSecondary),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.padding(top = 3.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    PrimaryPillButton(
+                        text = action,
+                        onClick = onOpen,
+                        modifier = Modifier.clearAndSetSemantics { },
+                        leadingIcon = R.drawable.ic_play,
+                    )
+                }
+                progressOf(media)?.let { fraction ->
+                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.5.dp).background(DalbitTheme.colors.scrubberTrack)) {
+                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                    }
+                }
+            }
         }
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(
-                    0f to Color.Black.copy(alpha = 0.78f),
-                    0.5f to Color.Black.copy(alpha = 0.28f),
-                    1f to Color.Transparent,
-                ),
-            ),
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0.2f to Color.Transparent,
-                    0.7f to Color.Black.copy(alpha = 0.45f),
-                    1f to Color.Black.copy(alpha = 0.85f),
-                ),
-            ),
-        )
         Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)) {
             val pillShape = RoundedCornerShape(8.dp)
             Box(
@@ -438,13 +500,13 @@ private fun LeadHero(media: RecentMedia, location: String, onOpen: () -> Unit, o
                     modifier = Modifier
                         .size(30.dp)
                         .clip(pillShape)
-                        .background(Color(0x9E0C0C0E)),
+                        .background(DalbitTheme.colors.overlayChip),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_more_vert),
                         contentDescription = "더보기",
-                        tint = DalbitTheme.colors.onGlassPrimary,
+                        tint = Color.White,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -455,45 +517,6 @@ private fun LeadHero(media: RecentMedia, location: String, onOpen: () -> Unit, o
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 DropdownMenuItem(text = { Text("목록에서 빼기") }, onClick = { menuOpen = false; onRemove() })
-            }
-        }
-        Row(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = if (media.completed) "다시 보기" else "이어서 재생",
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(bottom = 3.dp),
-                )
-                Text(
-                    parsed.primaryTitle,
-                    color = DalbitTheme.colors.onGlassPrimary,
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, fontWeight = FontWeight.Bold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    cardSubtitle(media, location, parsed, DalbitTheme.colors.onGlassPrimary, DalbitTheme.colors.onGlassSecondary),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    modifier = Modifier.padding(top = 3.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            PrimaryPillButton(
-                text = action,
-                onClick = onOpen,
-                modifier = Modifier.clearAndSetSemantics { },
-                leadingIcon = R.drawable.ic_play,
-            )
-        }
-        progressOf(media)?.let { fraction ->
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.5.dp).background(DalbitTheme.colors.scrubberTrack)) {
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
             }
         }
     }
@@ -513,12 +536,13 @@ private fun CompactResumeStrip(media: RecentMedia, location: String, onOpen: () 
             .liquidGlass(
                 backdrop = backdrop,
                 shape = shape,
-                tint = Color.White.copy(alpha = 0.055f),
+                tint = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (DalbitTheme.colors.isDark) 0.58f else 0.80f),
                 blurRadius = 18.dp,
                 refractionHeight = 7.dp,
                 refractionAmount = 14.dp,
                 subtleHighlight = false,
             )
+            .dalbitFocusRing(shape)
             .combinedClickable(
                 role = Role.Button,
                 onClick = onOpen,
@@ -599,6 +623,7 @@ private fun MediaPosterCard(
     Column(
         modifier = modifier
             .clip(cardShape)
+            .dalbitFocusRing(cardShape)
             .combinedClickable(
                 role = Role.Button,
                 onClick = onOpen,
@@ -611,7 +636,7 @@ private fun MediaPosterCard(
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .clip(cardShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
         ) {
             thumbnail?.let {
                 Image(
@@ -649,7 +674,7 @@ private fun MediaPosterCard(
                         modifier = Modifier
                             .size(26.dp)
                             .clip(chipShape)
-                            .background(Color(0x9E0C0C0E)),
+                            .background(DalbitTheme.colors.overlayChip),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -675,7 +700,7 @@ private fun MediaPosterCard(
                         .align(Alignment.BottomEnd)
                         .padding(end = 8.dp, bottom = 9.dp)
                         .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xBA0C0C0E))
+                        .background(DalbitTheme.colors.overlayBadge)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     Text(
@@ -692,13 +717,13 @@ private fun MediaPosterCard(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .height(2.5.dp)
-                        .background(DalbitTheme.colors.scrubberTrack),
+                        .background(if (thumbnail != null) DalbitTheme.colors.scrubberTrack else MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Box(
                         Modifier
                             .fillMaxWidth(fraction)
                             .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.primary),
+                            .background(if (thumbnail != null) DalbitTheme.colors.videoProgressActive else MaterialTheme.colorScheme.primary),
                     )
                 }
             }

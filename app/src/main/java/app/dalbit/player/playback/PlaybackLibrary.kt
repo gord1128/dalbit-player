@@ -48,9 +48,48 @@ class PlaybackLibrary(context: Context) {
         persist()
     }
 
+    /**
+     * Moves the history entry of [oldKey] to [newKey] after the file was renamed (new URI and name).
+     * Progress, settings and thumbnail follow; an existing [newKey] entry with progress is kept as is.
+     */
+    @Synchronized
+    fun migrateKey(
+        oldKey: String,
+        newKey: String,
+        newUri: String,
+        newName: String,
+        thumbnailPath: String? = null,
+    ) {
+        val old = records.remove(oldKey) ?: return
+        hidden.remove(oldKey)
+        hidden.remove(newKey)
+        val existing = records[newKey]
+        records[newKey] = if (existing != null && (existing.positionSeconds > 0 || existing.completed)) {
+            existing.copy(thumbnailPath = existing.thumbnailPath ?: thumbnailPath ?: old.thumbnailPath)
+        } else {
+            old.copy(
+                key = newKey,
+                uri = newUri,
+                name = newName,
+                updatedAt = System.currentTimeMillis(),
+                thumbnailPath = thumbnailPath ?: old.thumbnailPath,
+            )
+        }
+        while (records.size > MAX_RECORDS) {
+            val oldest = records.values.minByOrNull { it.updatedAt } ?: break
+            records.remove(oldest.key)
+            hidden.remove(oldest.key)
+        }
+        persist()
+    }
+
     /** Hides [key] from [recent]; its settings stay until the next opening shows it again. */
     @Synchronized
     fun remove(key: String) { hidden.add(key); persist() }
+
+    /** Restores a previously hidden [key] back into [recent] (for undo). */
+    @Synchronized
+    fun restore(key: String) { if (hidden.remove(key)) persist() }
 
     /**
      * Records a captured thumbnail for an existing entry without touching its order or visibility,
