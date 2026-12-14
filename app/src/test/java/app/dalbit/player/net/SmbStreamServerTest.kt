@@ -435,6 +435,29 @@ class SmbStreamServerTest {
     }
 
     @Test
+    fun everyRemoteNotFoundStatusMapsTo404AndOtherErrorsStay502() {
+        val server = SmbStreamServer(FakeDataSource(emptyMap()), listOf(host, share), token, 0)
+        val command = SMB2MessageCommandCode.SMB2_READ
+        val missing = listOf(
+            NtStatus.STATUS_OBJECT_NAME_NOT_FOUND,
+            NtStatus.STATUS_OBJECT_PATH_NOT_FOUND,
+            NtStatus.STATUS_NO_SUCH_FILE,
+            NtStatus.STATUS_NOT_A_DIRECTORY,
+            NtStatus.STATUS_FILE_DELETED,
+        )
+        for (status in missing) {
+            assertEquals(404, server.statusFor(SMBApiException(status.value, command, RuntimeException("missing"))))
+        }
+        assertEquals(404, server.statusFor(FileNotFoundException("gone.mkv")))
+        assertEquals(404, server.statusFor(IOException("request failed", FileNotFoundException("gone.mkv"))))
+        assertEquals(
+            502,
+            server.statusFor(SMBApiException(NtStatus.STATUS_ACCESS_DENIED.value, command, RuntimeException("denied"))),
+        )
+        assertEquals(502, server.statusFor(IOException("socket down")))
+    }
+
+    @Test
     fun webdavMissingFilesMapTo404() {
         val missing = FakeDataSource(emptyMap<String, ByteArray>(), openError = FileNotFoundException("gone.mkv"))
         val server = newServer(missing)

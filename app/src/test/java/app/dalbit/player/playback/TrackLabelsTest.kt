@@ -36,11 +36,79 @@ class TrackLabelsTest {
     }
 
     @Test
+    fun `release aliases resolve instead of ISO lookup`() {
+        assertEquals("ko", TrackLabels.languageFromFilename("ep01.kr.srt"))
+        assertEquals("ko", TrackLabels.languageFromFilename("ep01.kor.srt"))
+        assertEquals("ko", TrackLabels.languageFromFilename("ep01.korean.srt"))
+        assertEquals("ja", TrackLabels.languageFromFilename("ep01.jp.srt"))
+        assertEquals("ja", TrackLabels.languageFromFilename("ep01.jpn.srt"))
+        assertEquals("en", TrackLabels.languageFromFilename("ep01.eng.srt"))
+        assertEquals("zh", TrackLabels.languageFromFilename("ep01.chs.srt"))
+        assertEquals("zh", TrackLabels.languageFromFilename("ep01.cht.srt"))
+    }
+
+    @Test
+    fun `modifier tokens after the language are skipped`() {
+        assertEquals("ko", TrackLabels.languageFromFilename("ep01.kr.forced.ass"))
+        assertEquals("ko", TrackLabels.languageFromFilename("ep01.kor.sdh.srt"))
+        assertEquals("ja", TrackLabels.languageFromFilename("ep01.jp.full.ass"))
+        assertEquals("ko", TrackLabels.languageFromFilename("ep01.kr.signs.songs.ass"))
+        assertEquals("ko", TrackLabels.languageFromFilename("ep01_kr.forced.ass"))
+    }
+
+    @Test
+    fun `underscore and dash tags only match aliases`() {
+        assertEquals("ko", TrackLabels.languageFromFilename("ep01_kr.srt"))
+        assertEquals("ja", TrackLabels.languageFromFilename("ep01-jp.srt"))
+        assertNull(TrackLabels.languageFromFilename("This_is.srt"))
+    }
+
+    @Test
+    fun `normalizeCode folds aliases and region tags`() {
+        assertEquals("ko", TrackLabels.normalizeCode("kor"))
+        assertEquals("ko", TrackLabels.normalizeCode("ko-KR"))
+        assertEquals("ja", TrackLabels.normalizeCode("jpn"))
+        assertEquals("ja", TrackLabels.normalizeCode("ja-JP"))
+        assertEquals("en", TrackLabels.normalizeCode("eng"))
+        assertEquals("en", TrackLabels.normalizeCode("en-US"))
+        assertEquals("ko", TrackLabels.normalizeCode("kr"))
+        assertNull(TrackLabels.normalizeCode("und"))
+        assertNull(TrackLabels.normalizeCode(""))
+        assertNull(TrackLabels.normalizeCode(null))
+    }
+
+    @Test
     fun `names without a language suffix infer nothing`() {
         assertNull(TrackLabels.languageFromFilename("name.srt"))
         assertNull(TrackLabels.languageFromFilename("Movie.2024.srt"))
         assertNull(TrackLabels.languageFromFilename("name.und.srt"))
         assertNull(TrackLabels.languageFromFilename(null))
+    }
+
+    @Test
+    fun `ordinary English filenames are not read as ISO codes`() {
+        assertNull(TrackLabels.languageFromFilename("No_Game_No_Life.srt"))
+        assertNull(TrackLabels.languageFromFilename("My_Dress-Up_Darling.srt"))
+        assertNull(TrackLabels.languageFromFilename("Is_It_Wrong.srt"))
+        assertNull(TrackLabels.languageFromFilename("To-Your-Eternity.srt"))
+        assertNull(TrackLabels.languageFromFilename("It.forced.srt"))
+        assertNull(TrackLabels.languageFromFilename("Dr.Stone.No-Sub.srt"))
+        assertNull(TrackLabels.languageFromFilename("/cache/subtitles/Dr.Stone.No-Sub.srt"))
+    }
+
+    @Test
+    fun `the basename carries the language suffix and region tags are accepted`() {
+        assertEquals("en", TrackLabels.languageFromFilename("/cache/subtitles/name.en.srt"))
+        assertEquals("pt", TrackLabels.languageFromFilename("name.pt-BR.srt"))
+        assertEquals("pt", TrackLabels.languageFromFilename("name.pt-br.srt"))
+        assertEquals("zh", TrackLabels.languageFromFilename("name.zh-Hant.srt"))
+    }
+
+    @Test
+    fun `release aliases also name tracks`() {
+        assertEquals("한국어", TrackLabels.koreanName("kr"))
+        assertEquals("일본어", TrackLabels.koreanName("jp"))
+        assertEquals("영어", TrackLabels.koreanName("ENG"))
     }
 
     @Test

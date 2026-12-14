@@ -42,9 +42,12 @@ fun DalbitApp(
     val audioPassthrough by viewModel.audioPassthrough.collectAsState()
     val passthroughAvailable by viewModel.passthroughAvailable.collectAsState()
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
+    val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
     val defaultFit by viewModel.defaultFit.collectAsState()
     val controlBarStyle by viewModel.controlBarStyle.collectAsState()
     val sidebarCollapsed by viewModel.sidebarCollapsed.collectAsState()
+    val folderSort by viewModel.folderSort.collectAsState()
+    val recentSort by viewModel.recentSort.collectAsState()
     val autoPlayNext by viewModel.autoPlayNext.collectAsState()
     val debugLog by viewModel.debugLog.collectAsState()
     val loopFile by viewModel.loopFile.collectAsState()
@@ -168,6 +171,10 @@ fun DalbitApp(
                 controlBarStyle = controlBarStyle,
                 sidebarCollapsed = sidebarCollapsed,
                 onToggleSidebarCollapsed = { viewModel.setSidebarCollapsed(!sidebarCollapsed) },
+                folderSort = folderSort,
+                onSelectFolderSort = viewModel::setFolderSort,
+                recentSort = recentSort,
+                onSelectRecentSort = viewModel::selectRecentSort,
                 speedBoostActive = speedBoostActive,
                 onSpeedBoostChange = { boosting ->
                     if (boosting) viewModel.startSpeedBoost() else viewModel.endSpeedBoost()
@@ -197,6 +204,7 @@ fun DalbitApp(
                     audioPassthrough = audioPassthrough,
                     passthroughAvailable = passthroughAvailable,
                     preferredAudioLanguage = preferredAudioLanguage,
+                    preferredSubtitleLanguage = preferredSubtitleLanguage,
                     subtitleScale = subtitleScale,
                     autoPlayNext = autoPlayNext,
                     controlBarStyle = controlBarStyle,
@@ -209,6 +217,7 @@ fun DalbitApp(
                     onToggleHardwareDecoding = viewModel::setHardwareDecoding,
                     onToggleAudioPassthrough = viewModel::setAudioPassthrough,
                     onSelectAudioLanguage = viewModel::setPreferredAudioLanguage,
+                    onSelectSubtitleLanguage = viewModel::setPreferredSubtitleLanguage,
                     onSubtitleScaleChange = viewModel::setSubtitleScale,
                     onToggleAutoPlayNext = viewModel::setAutoPlayNext,
                     onSelectControlBarStyle = viewModel::setControlBarStyle,

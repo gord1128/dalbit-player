@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -29,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,21 +57,21 @@ import androidx.compose.ui.unit.sp
 import app.dalbit.player.R
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.RecentMedia
-import app.dalbit.player.playback.VideoFiles
+import app.dalbit.player.playback.RecentOrder
+import app.dalbit.player.playback.RecentSortSpec
+import app.dalbit.player.playback.arrangeRecent
 import app.dalbit.player.ui.components.DalbitIconButton
 import app.dalbit.player.ui.components.EmptyState
 import app.dalbit.player.ui.components.InlineSearchField
 import app.dalbit.player.ui.components.LocalLibraryBackdrop
 import app.dalbit.player.ui.components.PrimaryPillButton
 import app.dalbit.player.ui.components.SecondaryPillButton
-import app.dalbit.player.ui.components.SegmentedChoice
+import app.dalbit.player.ui.components.SortSegmentedChoice
 import app.dalbit.player.ui.components.liquidGlass
 import app.dalbit.player.ui.components.rememberThumbnail
 import app.dalbit.player.ui.theme.DalbitTheme
 import app.dalbit.player.ui.theme.PaneTitleStyle
 import app.dalbit.player.ui.theme.TimecodeStyle
-
-private enum class RecentOrder(val label: String) { Recent("최근"), Name("이름") }
 
 internal data class ParsedMediaDisplay(val primaryTitle: String, val episodeLabel: String?)
 
@@ -137,13 +139,14 @@ internal fun partitionContinueWatching(
 internal fun ContinueWatchingPane(
     recent: List<RecentMedia>,
     servers: List<SmbServer>,
+    recentSort: RecentSortSpec = RecentSortSpec(RecentOrder.Recent, RecentOrder.Recent.defaultDirection),
+    onSelectRecentSort: (RecentOrder) -> Unit = {},
     onOpenRecent: (RecentMedia) -> Unit,
     onRemoveRecent: (String) -> Unit,
     onOpenDevice: () -> Unit,
     onAddServer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var order by rememberSaveable { mutableStateOf(RecentOrder.Recent) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     if (recent.isEmpty()) {
@@ -173,27 +176,21 @@ internal fun ContinueWatchingPane(
     val allCompleted = remember(partition) {
         (listOfNotNull(partition.lead).filter { it.completed }) + partition.completed
     }
-    // Never render a giant empty placeholder as a hero: pick the newest entry with a real video frame.
-    val heroMedia = if (order == RecentOrder.Recent) {
-        allActive.firstOrNull { !it.thumbnailPath.isNullOrBlank() }
-            ?: allCompleted.firstOrNull { !it.thumbnailPath.isNullOrBlank() }
-    } else {
-        null
+    val layout = remember(allActive, allCompleted, recentSort) {
+        arrangeRecent(allActive, allCompleted, recentSort, { displayMediaTitle(it.name) })
     }
-    val compactLead = if (order == RecentOrder.Recent) {
-        allActive.firstOrNull()?.takeIf { it != heroMedia }
-    } else {
-        null
-    }
-    val activeGridItems = if (order == RecentOrder.Recent) {
-        allActive.filter { it != heroMedia && it != compactLead }
-    } else {
-        (allActive + allCompleted).sortedWith(compareBy(VideoFiles.naturalOrder) { displayMediaTitle(it.name) })
-    }
-    val completedGridItems = if (order == RecentOrder.Recent) {
-        allCompleted.filter { it != heroMedia }
-    } else {
-        emptyList()
+    val heroMedia = layout.hero
+    val compactLead = layout.compactLead
+    val activeGridItems = layout.activeGrid
+    val completedGridItems = layout.completedGrid
+    val listState = rememberLazyListState()
+    // Only a change made here jumps to the top; coming back from playback keeps the scroll position.
+    var shownSort by remember { mutableStateOf(recentSort) }
+    LaunchedEffect(recentSort) {
+        if (recentSort != shownSort) {
+            shownSort = recentSort
+            listState.scrollToItem(0)
+        }
     }
     BoxWithConstraints(modifier) {
         val columns = when {
@@ -205,6 +202,7 @@ internal fun ContinueWatchingPane(
         val horizontal = if (maxWidth >= 600.dp) 36.dp else 20.dp
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
+            state = listState,
             contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 24.dp, bottom = 32.dp),
         ) {
             item(key = "title") {
@@ -227,11 +225,12 @@ internal fun ContinueWatchingPane(
                             )
                             Spacer(Modifier.width(4.dp))
                         }
-                        SegmentedChoice(
+                        SortSegmentedChoice(
                             options = RecentOrder.entries,
-                            selected = order,
+                            selected = recentSort.key,
+                            direction = recentSort.direction,
                             label = { it.label },
-                            onSelect = { order = it },
+                            onSelect = onSelectRecentSort,
                             modifier = Modifier.width(140.dp),
                         )
                     }

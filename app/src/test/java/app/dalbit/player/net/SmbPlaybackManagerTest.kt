@@ -3,11 +3,16 @@ package app.dalbit.player.net
 import android.content.Context
 import android.net.Uri
 import app.dalbit.player.data.CredentialRepository
+import com.hierynomus.mserref.NtStatus
+import com.hierynomus.mssmb2.SMB2MessageCommandCode
+import com.hierynomus.mssmb2.SMBApiException
 import app.dalbit.player.data.FolderProtocol
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.data.SmbServerStore
+import app.dalbit.player.data.uriFor
 import app.dalbit.player.subtitles.SidecarCache
 import java.io.File
+import java.io.IOException
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
@@ -463,6 +468,178 @@ class SmbPlaybackManagerTest {
         }
     }
 
+    @Test
+    fun `a renamed file is found through the share listing and the stream follows it`() = runBlocking {
+        val server = saveServer()
+        givePassword(server)
+        val newPath = "01_Anime_Series/mono (2025) [tvdbid-447925]/Season 01/mono (2025) - S01E01.mkv"
+        val oldPath = "01_Anime_Series/mono/S01E01.mkv"
+        val files = mapOf(newPath to ByteArray(4))
+        val directories = setOf(
+            "01_Anime_Series",
+            "01_Anime_Series/mono (2025) [tvdbid-447925]",
+            "01_Anime_Series/mono (2025) [tvdbid-447925]/Season 01",
+        )
+        val manager = manager { _, _ ->
+            FakeSmbDataSource(files, directories).also { fake ->
+                fake.beforeGetFileSize = { path ->
+                    if (path == oldPath) throw java.io.FileNotFoundException(path)
+                }
+            }
+        }
+        try {
+            val result = manager.prepareSmbStream(Uri.parse("smb://nas/Storage/$oldPath"), { null })
+            assertEquals(server.uriFor(newPath), result.resolvedUri)
+            assertEquals("mono (2025) - S01E01.mkv", result.streamUri.lastPathSegment)
+            assertTrue(result.streamUri.toString().contains("Season%2001"))
+            assertFalse(result.streamUri.toString().contains("/mono/S01E01.mkv"))
+        } finally {
+            manager.release()
+        }
+    }
+
+    @Test
+    fun `a missing file without a match reports the nearest folder`() = runBlocking {
+        val server = saveServer()
+        givePassword(server)
+        val oldPath = "01_Anime_Series/mono/S01E01.mkv"
+        val files = mapOf("01_Anime_Series/other/Season 01/other - S01E01.mkv" to ByteArray(4))
+        val directories = setOf(
+            "01_Anime_Series",
+            "01_Anime_Series/other",
+            "01_Anime_Series/other/Season 01",
+        )
+        val manager = manager { _, _ ->
+            FakeSmbDataSource(files, directories).also { fake ->
+                fake.beforeGetFileSize = { path ->
+                    if (path == oldPath) throw java.io.FileNotFoundException(path)
+                }
+            }
+        }
+        try {
+            val error = runCatching {
+                manager.prepareSmbStream(Uri.parse("smb://nas/Storage/$oldPath"), { null })
+            }.exceptionOrNull()
+            val missing = error as SmbMissingFileException
+            assertEquals("s1", missing.serverId)
+            assertEquals("01_Anime_Series", missing.nearestPath)
+            assertFalse(missing.ambiguous)
+            assertEquals("파일을 찾을 수 없습니다", missing.message)
+        } finally {
+            manager.release()
+        }
+    }
+
+    @Test
+    fun `authentication failures never search the share`() = runBlocking {
+        val server = saveServer()
+        givePassword(server)
+        val fake = FakeSmbDataSource(mapOf("Anime/ep01.mkv" to ByteArray(4)), setOf("Anime"))
+        fake.beforeGetFileSize = { throw java.io.IOException("tls", WebDavAuthException()) }
+        val manager = manager { _, _ -> fake }
+        try {
+            val error = runCatching {
+                manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep01.mkv"), { null })
+            }.exceptionOrNull()
+            assertEquals("네트워크 폴더 로그인에 실패했습니다", (error as SmbSetupException).message)
+            assertEquals(0, fake.listCalls)
+        } finally {
+            manager.release()
+        }
+    }
+
+    @Test
+    fun `a missing file keeps the authenticated session for the next try`() = runBlocking {
+        val server = saveServer()
+        givePassword(server)
+        val created = AtomicInteger()
+        val files = mapOf("Anime/ep01.mkv" to ByteArray(4))
+        val fakes = mutableListOf<FakeSmbDataSource>()
+        val manager = manager { _, _ ->
+            created.incrementAndGet()
+            FakeSmbDataSource(files, setOf("Anime")).also { fake ->
+                fake.beforeGetFileSize = { path ->
+                    if (path == "Anime/gone.mkv") throw java.io.FileNotFoundException(path)
+                }
+                fakes += fake
+            }
+        }
+        try {
+            manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep01.mkv"), { null })
+            val error = runCatching {
+                manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/gone.mkv"), { null })
+            }.exceptionOrNull()
+            assertEquals("Anime", (error as SmbMissingFileException).nearestPath)
+            assertEquals(1, created.get())
+            assertFalse(fakes.single().closed)
+
+            val again = manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep01.mkv"), { null })
+            assertEquals(1, created.get())
+            assertFalse("the healthy session was closed after a missing file", fakes.single().closed)
+            assertTrue(again.streamUri.toString().contains("Anime/ep01.mkv"))
+        } finally {
+            manager.release()
+        }
+    }
+
+    @Test
+    fun `smb authentication and missing share failures become setup messages`() = runBlocking {
+        val server = saveServer()
+        givePassword(server)
+        val cases = listOf(
+            NtStatus.STATUS_LOGON_FAILURE to "네트워크 폴더 로그인에 실패했습니다",
+            NtStatus.STATUS_BAD_NETWORK_NAME to "공유 폴더를 찾을 수 없습니다",
+        )
+        for ((status, message) in cases) {
+            val fake = FakeSmbDataSource(emptyMap())
+            fake.beforeGetFileSize = {
+                throw SMBApiException(status.value, SMB2MessageCommandCode.SMB2_READ, RuntimeException("auth"))
+            }
+            val manager = manager { _, _ -> fake }
+            try {
+                val error = runCatching {
+                    manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep01.mkv"), { null })
+                }.exceptionOrNull()
+                assertEquals(message, (error as SmbSetupException).message)
+            } finally {
+                manager.release()
+            }
+        }
+    }
+
+    @Test
+    fun `an aborted relocation closes the session so the next preparation reconnects`() = runBlocking {
+        val server = saveServer()
+        givePassword(server)
+        val created = AtomicInteger()
+        val files = mapOf("Anime/ep01.mkv" to ByteArray(4))
+        val fakes = mutableListOf<FakeSmbDataSource>()
+        val manager = manager { _, _ ->
+            created.incrementAndGet()
+            FakeSmbDataSource(files, setOf("Anime")).also { fake ->
+                fake.beforeGetFileSize = { path ->
+                    if (path == "Anime/gone.mkv") throw java.io.FileNotFoundException(path)
+                }
+                fakes += fake
+            }
+        }
+        try {
+            manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep01.mkv"), { null })
+            fakes.single().listFailure = IOException("connection reset")
+            val error = runCatching {
+                manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/gone.mkv"), { null })
+            }.exceptionOrNull()
+            assertTrue(error is IOException)
+            assertTrue("the broken session stayed open", fakes.single().closed)
+
+            val again = manager.prepareSmbStream(Uri.parse("smb://nas/Storage/Anime/ep01.mkv"), { null })
+            assertEquals(2, created.get())
+            assertTrue(again.streamUri.toString().contains("Anime/ep01.mkv"))
+        } finally {
+            manager.release()
+        }
+    }
+
     private class MemoryCredentials : CredentialRepository {
         private val passwords = mutableMapOf<String, CharArray>()
 
@@ -482,13 +659,19 @@ class SmbPlaybackManagerTest {
         private val directories: Set<String> = emptySet(),
     ) : SmbDataSource {
         var beforeGetFileSize: ((String) -> Unit)? = null
+        var listFailure: Throwable? = null
+        var listCalls = 0
+        var closed = false
+            private set
 
         override fun getFileSize(path: String): Long {
+            check(!closed) { "closed client used" }
             beforeGetFileSize?.invoke(path)
             return files[path]?.size?.toLong() ?: throw IllegalArgumentException("missing file: $path")
         }
 
         override fun readRange(path: String, start: Long, length: Long): ByteArray {
+            check(!closed) { "closed client used" }
             val bytes = files.getValue(path)
             val from = start.toInt().coerceIn(0, bytes.size)
             val to = (from.toLong() + length).coerceAtMost(bytes.size.toLong()).toInt()
@@ -496,6 +679,15 @@ class SmbPlaybackManagerTest {
         }
 
         override fun list(directory: String): List<SmbEntry> {
+            check(!closed) { "closed client used" }
+            listFailure?.let { throw it }
+            val exists = directory.isEmpty() ||
+                directory in directories ||
+                files.keys.any { it.startsWith("$directory/") } ||
+                directories.any { it.startsWith("$directory/") }
+            // The real client reports a vanished folder as not-found, which the relocation search relies on.
+            if (!exists) throw java.io.FileNotFoundException("missing directory: $directory")
+            listCalls++
             val prefix = if (directory.isEmpty()) "" else "$directory/"
             val entries = mutableListOf<SmbEntry>()
             files.forEach { (path, bytes) ->
@@ -512,12 +704,14 @@ class SmbPlaybackManagerTest {
         }
 
         override fun readFile(path: String, limit: Long): ByteArray {
+            check(!closed) { "closed client used" }
             val bytes = files.getValue(path)
             require(bytes.size <= limit) { "file too large: $path" }
             return bytes
         }
 
         override fun openReader(path: String): SmbReader {
+            check(!closed) { "closed client used" }
             val bytes = files.getValue(path)
             return object : SmbReader {
                 override val size: Long get() = bytes.size.toLong()
@@ -533,6 +727,8 @@ class SmbPlaybackManagerTest {
             }
         }
 
-        override fun close() {}
+        override fun close() {
+            closed = true
+        }
     }
 }

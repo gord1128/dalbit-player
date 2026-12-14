@@ -77,6 +77,8 @@ import app.dalbit.player.R
 import app.dalbit.player.data.FolderPin
 import app.dalbit.player.data.SmbServer
 import app.dalbit.player.playback.RecentMedia
+import app.dalbit.player.playback.RecentOrder
+import app.dalbit.player.playback.RecentSortSpec
 import app.dalbit.player.ui.components.DalbitIconButton
 import app.dalbit.player.ui.components.LocalLibraryBackdrop
 import app.dalbit.player.ui.components.liquidGlass
@@ -108,6 +110,8 @@ fun LibraryScreen(
     destination: LibraryDestination,
     onNavigate: (LibraryDestination) -> Unit,
     recent: List<RecentMedia>,
+    recentSort: RecentSortSpec = RecentSortSpec(RecentOrder.Recent, RecentOrder.Recent.defaultDirection),
+    onSelectRecentSort: (RecentOrder) -> Unit = {},
     onOpenRecent: (RecentMedia) -> Unit,
     onRemoveRecent: (String) -> Unit,
     onOpenDevice: () -> Unit,
@@ -159,6 +163,8 @@ fun LibraryScreen(
                     onRemoveRecent = onRemoveRecent,
                     onOpenDevice = onOpenDevice,
                     onAddServer = onAddServer,
+                    recentSort = recentSort,
+                    onSelectRecentSort = onSelectRecentSort,
                     modifier = Modifier.fillMaxSize(),
                 )
                 is LibraryDestination.Folder -> folderContent(Modifier.fillMaxSize())
@@ -778,7 +784,10 @@ internal fun pinLabel(pin: FolderPin, serverName: String): String =
     pin.path.split('/').lastOrNull { it.isNotEmpty() } ?: serverName
 
 private val MediaIdBracketPattern = Regex("\\s*\\[(?:tvdb|tmdb|imdb)id[-=][^\\]]+\\]\\s*$", RegexOption.IGNORE_CASE)
-private val SeasonFolderPattern = Regex("^(season\\s*\\d+|s\\d{1,2}|시즌\\s*\\d+|specials?|ova|extras?)$", RegexOption.IGNORE_CASE)
+private val SeasonFolderPattern = Regex(
+    "^(season\\s*\\d+|s\\d{1,2}|시즌\\s*\\d+|specials?|ova|extras?)(?:\\s*\\(\\s*\\d{4}\\s*\\))?$",
+    RegexOption.IGNORE_CASE,
+)
 
 private fun cleanFolderLabel(segment: String): String =
     segment.replace(MediaIdBracketPattern, "").trim().ifEmpty { segment }

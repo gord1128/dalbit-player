@@ -35,10 +35,19 @@ import kotlinx.coroutines.withContext
 data class SmbStreamResult(
     val streamUri: Uri,
     val subtitles: List<SidecarFile>,
+    /** The file's URI after the relocation search found it elsewhere; null when the original path was used. */
+    val resolvedUri: Uri? = null,
 )
 
 /** A missing network-folder configuration or password; the message is shown as the failure screen text. */
 class SmbSetupException(message: String) : Exception(message)
+
+/** The file itself is gone; [nearestPath] is the last folder that still lists (relative to the share). */
+class SmbMissingFileException(
+    val serverId: String,
+    val nearestPath: String?,
+    val ambiguous: Boolean,
+) : Exception("파일을 찾을 수 없습니다")
 
 /**
  * Turns a network-folder URI (smb://, dav://, davs://) into a local stream URL: finds the server
@@ -93,24 +102,50 @@ class SmbPlaybackManager(
                     val relativePath = relativePathFor(server, networkUri)
                     val password = credentials.getPassword("smb:${server.id}")
                         ?: throw SmbSetupException("네트워크 폴더 비밀번호가 없습니다")
-                    val session = try {
+                    val opened = try {
                         val digest = passwordDigest(password)
                         openSession(server, digest, password, relativePath)
                     } finally {
                         // SmbClient copies the password on construction; this array is ours alone.
                         password.fill('\u0000')
                     }
+                    val session = opened.session
+                    // The connection authenticated but the file is gone: look for it at its renamed path.
+                    var streamPath = relativePath
+                    var resolvedUri: Uri? = null
+                    if (!opened.fileFound) {
+                        when (val outcome = MediaRelocator.relocate(relativePath, { session.client.list(it) })) {
+                            is RelocationOutcome.Found -> {
+                                streamPath = outcome.path
+                                if (streamPath != relativePath) resolvedUri = server.uriFor(streamPath)
+                            }
+                            is RelocationOutcome.NotFound ->
+                                throw SmbMissingFileException(server.id, outcome.nearestDir, ambiguous = false)
+                            is RelocationOutcome.Ambiguous ->
+                                throw SmbMissingFileException(server.id, outcome.dir, ambiguous = true)
+                            is RelocationOutcome.Aborted -> {
+                                // The connection is no longer usable; do not keep a broken session open.
+                                if (active === session) {
+                                    active = null
+                                    closeSession(session)
+                                }
+                                throw outcome.error
+                            }
+                        }
+                    }
 
                     // A canceled preparation must not clear or replace the next video's cache entries.
                     coroutineContext.ensureActive()
                     cache.clear("smb")
-                    val videoName = networkUri.lastPathSegment ?: relativePath.substringAfterLast('/')
-                    val subtitles = collectSubtitles(session, server, videoName, relativePath, charsetFor)
+                    val videoName = resolvedUri?.lastPathSegment
+                        ?: networkUri.lastPathSegment
+                        ?: streamPath.substringAfterLast('/')
+                    val subtitles = collectSubtitles(session, server, videoName, streamPath, charsetFor)
                     coroutineContext.ensureActive()
                     val job = coroutineContext[Job]
-                    stageFonts(session, relativePath) { job?.isActive != false }
-                    Log.i(TAG, "Streaming ${server.name}: $relativePath")
-                    SmbStreamResult(Uri.parse(session.streamServer.getStreamUrl(relativePath)), subtitles)
+                    stageFonts(session, streamPath) { job?.isActive != false }
+                    Log.i(TAG, "Streaming ${server.name}: $streamPath")
+                    SmbStreamResult(Uri.parse(session.streamServer.getStreamUrl(streamPath)), subtitles, resolvedUri)
                 } catch (e: Exception) {
                     throw e.asSetupFailure()
                 }
@@ -205,14 +240,21 @@ class SmbPlaybackManager(
         }
     }
 
+    /** The session plus whether [relativePath] itself exists; a missing file still keeps the session. */
+    private class OpenedSession(val session: ActiveSession, val fileFound: Boolean)
+
     /**
      * Reuses the connection only for unchanged settings and password. A dead reused session is
      * dropped and reconnected once with the current settings.
      */
-    private fun openSession(server: SmbServer, digest: String, password: CharArray, relativePath: String): ActiveSession {
+    private fun openSession(server: SmbServer, digest: String, password: CharArray, relativePath: String): OpenedSession {
         active?.let { existing ->
-            if (existing.matches(server, digest) && runCatching { existing.client.getFileSize(relativePath) }.isSuccess) {
-                return existing
+            if (existing.matches(server, digest)) {
+                val probe = runCatching { existing.client.getFileSize(relativePath) }
+                // A missing file does not mean the connection is dead; keep the authenticated session.
+                if (probe.isSuccess || probe.exceptionOrNull()?.let(::isRemoteNotFound) == true) {
+                    return OpenedSession(existing, probe.isSuccess)
+                }
             }
             active = null
             closeSession(existing)
@@ -225,16 +267,20 @@ class SmbPlaybackManager(
             token = servers.streamToken(),
             listenPort = serverPort,
         )
+        var fileFound = false
         try {
-            // Authenticate before publishing a playable stream.
-            client.getFileSize(relativePath)
+            // Authenticate before publishing a playable stream; a missing file still proves the share works.
+            val probe = runCatching { client.getFileSize(relativePath) }
+            fileFound = probe.isSuccess
+            val failure = probe.exceptionOrNull()
+            if (failure != null && !isRemoteNotFound(failure)) throw failure
             streamServer.start()
         } catch (e: Exception) {
             runCatching { streamServer.close() }
             runCatching { client.close() }
             throw e
         }
-        return ActiveSession(server, digest, client, streamServer).also { active = it }
+        return OpenedSession(ActiveSession(server, digest, client, streamServer).also { active = it }, fileFound)
     }
 
     /**
@@ -253,7 +299,7 @@ class SmbPlaybackManager(
         }
     }
 
-    /** WebDAV certificate and authentication failures become a setup message the player can show. */
+    /** Certificate, authentication and missing-share failures become a setup message the player can show. */
     private fun Throwable.asSetupFailure(): Throwable {
         var cause: Throwable? = this
         while (cause != null) {
@@ -269,7 +315,11 @@ class SmbPlaybackManager(
             }
             cause = cause.cause
         }
-        return this
+        return when (classifyRemoteError(this)) {
+            RemoteErrorKind.AuthFailed -> SmbSetupException("네트워크 폴더 로그인에 실패했습니다")
+            RemoteErrorKind.ShareNotFound -> SmbSetupException("공유 폴더를 찾을 수 없습니다")
+            else -> this
+        }
     }
 
     private fun closeSession(session: ActiveSession) {

@@ -34,6 +34,12 @@ class PlayerPreferences(context: Context) {
         get() = AudioLanguage.entries.firstOrNull { it.name == preferences.getString("audio-language", null) } ?: AudioLanguage.Auto
         set(value) = preferences.edit().putString("audio-language", value.name).apply()
 
+    /** For videos without a subtitle the user picked themselves; also feeds mpv's `slang`. */
+    var preferredSubtitleLanguage: SubtitleLanguagePreference
+        get() = SubtitleLanguagePreference.entries.firstOrNull { it.name == preferences.getString("subtitle-language", null) }
+            ?: SubtitleLanguagePreference.Auto
+        set(value) = preferences.edit().putString("subtitle-language", value.name).apply()
+
     /** mpv sub-scale for text subtitles, 0.5..2.0. */
     var subtitleScale: Double
         get() = preferences.getFloat("subtitle-scale", 1f).toDouble().coerceIn(0.5, 2.0)
@@ -55,6 +61,40 @@ class PlayerPreferences(context: Context) {
     var sidebarCollapsed: Boolean
         get() = preferences.getBoolean("sidebar-collapsed", false)
         set(value) = preferences.edit().putBoolean("sidebar-collapsed", value).apply()
+    /** Unknown stored key or direction reads as the key's default. */
+    var folderSort: FolderSortSpec
+        get() {
+            val key = FolderSort.entries.firstOrNull { it.name == preferences.getString("folder-sort-key", null) }
+                ?: FolderSort.Name
+            val direction = SortDirection.entries
+                .firstOrNull { it.name == preferences.getString("folder-sort-dir", null) }
+                ?: key.defaultDirection
+            return FolderSortSpec(key, direction)
+        }
+        set(value) {
+            preferences.edit()
+                .putString("folder-sort-key", value.key.name)
+                .putString("folder-sort-dir", value.direction.name)
+                .apply()
+        }
+
+    /** Unknown stored key or direction reads as the key's default. */
+    var recentSort: RecentSortSpec
+        get() {
+            val key = RecentOrder.entries.firstOrNull { it.name == preferences.getString("recent-sort-key", null) }
+                ?: RecentOrder.Recent
+            val direction = SortDirection.entries
+                .firstOrNull { it.name == preferences.getString("recent-sort-dir", null) }
+                ?: key.defaultDirection
+            return RecentSortSpec(key, direction)
+        }
+        set(value) {
+            preferences.edit()
+                .putString("recent-sort-key", value.key.name)
+                .putString("recent-sort-dir", value.direction.name)
+                .apply()
+        }
+
 }
 
 /** Player bottom control bar geometry: floating centered capsule (IINA) or docked bottom bar (tablet thumb reach). */
