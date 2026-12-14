@@ -131,10 +131,6 @@ fun VideoTabContent(
             )
         }
 
-        GroupedSection(title = "디코더") {
-            GroupRow(label = "디코더", value = decoderLabel)
-        }
-
         GroupedSection(
             title = "업스케일",
             footer = shaderFallbackNotice,
@@ -150,19 +146,23 @@ fun VideoTabContent(
             }
         }
 
-        GroupedSection {
-            GroupSwitchRow(
-                label = "밴딩 제거",
-                supporting = "어두운 그라데이션의 띠를 완화합니다",
-                checked = debandEnabled,
-                onCheckedChange = onToggleDeband,
-            )
+        GroupedSection(title = "디코더") {
+            GroupRow(label = "현재 디코더", value = decoderLabel)
             GroupDivider()
             GroupSwitchRow(
                 label = "하드웨어 디코딩",
                 supporting = "끄면 CPU로 디코딩합니다. 화면이 깨지는 파일에만 쓰세요",
                 checked = hardwareDecoding,
                 onCheckedChange = onToggleHardwareDecoding,
+            )
+        }
+
+        GroupedSection {
+            GroupSwitchRow(
+                label = "밴딩 제거",
+                supporting = "어두운 그라데이션의 띠를 완화합니다",
+                checked = debandEnabled,
+                onCheckedChange = onToggleDeband,
             )
             GroupDivider()
             GroupSwitchRow(
@@ -244,46 +244,50 @@ fun AudioTabContent(
                     supporting = "패스스루 중에는 수신 기기에서 볼륨을 조절하세요",
                 )
             } else {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
                 ) {
-                    Text(
-                        text = "볼륨",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.width(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "볼륨",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${volumePercent}%",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.widthIn(min = 44.dp),
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                        )
+                        DalbitIconButton(
+                            icon = R.drawable.ic_restart,
+                            contentDescription = "볼륨 초기화",
+                            onClick = { onVolumePercentChange(100) },
+                            tint = MaterialTheme.colorScheme.secondary,
+                            iconSize = 18,
+                            enabled = volumePercent != 100,
+                        )
+                    }
                     Slider(
                         value = clampedVolume.toFloat(),
                         onValueChange = { onVolumePercentChange(it.roundToInt()) },
                         valueRange = 100f..200f,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 12.dp),
                         colors = SliderDefaults.colors(
                             thumbColor = colors.onGlassPrimary,
                             activeTrackColor = MaterialTheme.colorScheme.primary,
                             inactiveTrackColor = colors.scrubberTrack,
                         ),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "${volumePercent}%",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.widthIn(min = 44.dp),
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                    )
-                    DalbitIconButton(
-                        icon = R.drawable.ic_restart,
-                        contentDescription = "볼륨 초기화",
-                        onClick = { onVolumePercentChange(100) },
-                        tint = MaterialTheme.colorScheme.secondary,
-                        iconSize = 18,
-                        enabled = volumePercent != 100,
                     )
                 }
             }

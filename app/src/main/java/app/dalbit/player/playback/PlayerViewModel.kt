@@ -25,6 +25,9 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Neighbouring videos of the current one in its folder (natural order). */
 data class EpisodeNav(val previous: Episode? = null, val next: Episode? = null)
 
+/** Full folder episode list and current index for the in-player playlist drawer. */
+data class EpisodePlaylist(val items: List<Episode> = emptyList(), val currentIndex: Int = -1)
+
 class PlayerViewModel(
     private val controller: PlaybackController,
     /** Connects to the network folder and returns the local stream URL plus its normalized sidecars (charset per source). */
@@ -89,6 +92,7 @@ class PlayerViewModel(
         // This must run even if surfaceDestroyed already detached the old window:
         // native setPaused updates the saved resume intent while detached.
         if (!changingConfigurations) {
+            endSpeedBoost()
             pausePendingLoad = true
             audioFocus.onUserPaused()
             val statusBeforePause = controller.playbackStatus()
@@ -161,6 +165,8 @@ class PlayerViewModel(
     private var preparationJob: Job? = null
     private var episodeJob: Job? = null
     private val mutableEpisodes = MutableStateFlow(EpisodeNav())
+    private val mutableEpisodePlaylist = MutableStateFlow(EpisodePlaylist())
+    private val mutableChapters = MutableStateFlow<List<MediaChapter>>(emptyList())
     private val mutableTouchLocked = MutableStateFlow(false)
     /** Touch lock: the player ignores gestures and controls until unlocked. */
     val touchLocked: StateFlow<Boolean> = mutableTouchLocked.asStateFlow()
@@ -172,6 +178,10 @@ class PlayerViewModel(
     /** Until then, an Ended poll right after replay is the old EOF flag, not a new ending. */
     private var replayUntil = 0L
     val episodes: StateFlow<EpisodeNav> = mutableEpisodes.asStateFlow()
+    /** Full naturally sorted folder playlist for the in-player drawer. */
+    val episodePlaylist: StateFlow<EpisodePlaylist> = mutableEpisodePlaylist.asStateFlow()
+    /** Chapters reported by the loaded media container. */
+    val chapters: StateFlow<List<MediaChapter>> = mutableChapters.asStateFlow()
     /** Library key of the media being opened or played. */
     private var currentKey: String? = null
     private var lastProgressSave = 0L
@@ -226,8 +236,12 @@ class PlayerViewModel(
     private val mutableAutoPlayNext = MutableStateFlow(preferences?.autoPlayNext ?: false)
     private val mutableDebugLog = MutableStateFlow(preferences?.debugLog ?: false)
     private val mutableDefaultFit = MutableStateFlow(preferences?.defaultFit ?: VideoFit.Fit)
+    private val mutableControlBarStyle = MutableStateFlow(preferences?.controlBarStyle ?: ControlBarStyle.Floating)
+    private val mutableSidebarCollapsed = MutableStateFlow(preferences?.sidebarCollapsed ?: false)
     /** Session-only: a new file always starts without looping. */
     private val mutableLoopFile = MutableStateFlow(false)
+    private val mutableSpeedBoostActive = MutableStateFlow(false)
+    private var speedBeforeBoost: Double? = null
     private val mutablePassthroughAvailable = MutableStateFlow(false)
     /** False while the output (speaker, Bluetooth) cannot take bitstreams, so passthrough is held off. */
     val passthroughAvailable: StateFlow<Boolean> = mutablePassthroughAvailable.asStateFlow()
@@ -239,7 +253,11 @@ class PlayerViewModel(
     val autoPlayNext: StateFlow<Boolean> = mutableAutoPlayNext.asStateFlow()
     val debugLog: StateFlow<Boolean> = mutableDebugLog.asStateFlow()
     val defaultFit: StateFlow<VideoFit> = mutableDefaultFit.asStateFlow()
+    val controlBarStyle: StateFlow<ControlBarStyle> = mutableControlBarStyle.asStateFlow()
+    val sidebarCollapsed: StateFlow<Boolean> = mutableSidebarCollapsed.asStateFlow()
     val loopFile: StateFlow<Boolean> = mutableLoopFile.asStateFlow()
+    /** True while a touch long-press temporarily boosts playback speed. */
+    val speedBoostActive: StateFlow<Boolean> = mutableSpeedBoostActive.asStateFlow()
     init {
         // After the preference states above exist: push the restored choices to the engine.
         applyEnginePreferences()
@@ -365,6 +383,16 @@ class PlayerViewModel(
         if (!controller.setOption("loop-file", if (enabled) "inf" else "no")) {
             mutableControlError.value = "반복 재생을 바꿀 수 없습니다"
         }
+    }
+
+    fun setControlBarStyle(style: ControlBarStyle) {
+        mutableControlBarStyle.value = style
+        preferences?.controlBarStyle = style
+    }
+
+    fun setSidebarCollapsed(collapsed: Boolean) {
+        mutableSidebarCollapsed.value = collapsed
+        preferences?.sidebarCollapsed = collapsed
     }
 
     /** True while the output is a raw SPDIF bitstream, where the volume boost does nothing. */
@@ -504,6 +532,7 @@ class PlayerViewModel(
         pendingMedia = null
         episodeJob?.cancel()
         mutableEpisodes.value = EpisodeNav()
+        mutableEpisodePlaylist.value = EpisodePlaylist()
         resetPlayerControls()
         // watch-later only matches the same URI; a file reopened elsewhere resumes from the library instead.
         pendingResumeSeconds = record?.takeIf { !it.completed && it.positionSeconds > 1.0 }?.positionSeconds
@@ -792,7 +821,9 @@ class PlayerViewModel(
             val duration = timeline.durationSeconds
             if (duration == null || resume < duration - 1.0) controller.seekTo(resume)
         }
-        openingTarget = ChapterSkip.findOpening(controller.chapters(), timeline.durationSeconds)
+        val chapters = controller.chapters()
+        mutableChapters.value = chapters
+        openingTarget = ChapterSkip.findOpening(chapters, timeline.durationSeconds)
         skipDismissed = false
     }
 
@@ -910,6 +941,7 @@ class PlayerViewModel(
             val index = all.indexOfFirst { it.uri == uri }.takeIf { it >= 0 }
                 ?: all.indexOfFirst { it.name == displayName }
             mutableEpisodes.value = if (index < 0) EpisodeNav() else EpisodeNav(all.getOrNull(index - 1), all.getOrNull(index + 1))
+            mutableEpisodePlaylist.value = EpisodePlaylist(all, index)
         }
     }
 
@@ -922,7 +954,7 @@ class PlayerViewModel(
     }
 
     // Listed episodes come from a folder grant or a network folder, so they can be reopened later.
-    private fun openEpisode(episode: Episode) = openMedia(episode.uri, episode.name, persistentAccess = true)
+    fun openEpisode(episode: Episode) = openMedia(episode.uri, episode.name, persistentAccess = true)
 
     /** Leaves the player for the home screen; the engine pauses and unloads the file so no stream stays open. */
     fun closeMedia() {
@@ -937,6 +969,7 @@ class PlayerViewModel(
         encodingJob?.cancel()
         episodeJob?.cancel()
         mutableEpisodes.value = EpisodeNav()
+        mutableEpisodePlaylist.value = EpisodePlaylist()
         resetPlayerControls()
         ++mediaGeneration
         audioFocus.onUserPaused()
@@ -958,12 +991,39 @@ class PlayerViewModel(
 
     fun setSpeed(speed: Double) {
         if (!speed.isFinite()) return
+        speedBeforeBoost = null
+        mutableSpeedBoostActive.value = false
         val value = speed.coerceIn(0.25, 4.0)
         if (controller.setOption("speed", decimal(value))) {
             mutableOptions.value = mutableOptions.value.copy(speed = value)
             syncEffectiveShader()
         } else {
             mutableControlError.value = "배속을 바꿀 수 없습니다"
+        }
+    }
+
+    /** Temporarily boosts playback speed while holding on the player surface. */
+    fun startSpeedBoost(boostSpeed: Double = 2.0) {
+        if (mutableState.value !is PlaybackState.Ready || mutableSpeedBoostActive.value) return
+        val clamped = boostSpeed.coerceIn(0.25, 4.0)
+        speedBeforeBoost = mutableOptions.value.speed
+        if (controller.setOption("speed", decimal(clamped))) {
+            mutableSpeedBoostActive.value = true
+            syncEffectiveShader()
+        } else {
+            speedBeforeBoost = null
+        }
+    }
+
+    /** Restores the speed that was active before [startSpeedBoost]. */
+    fun endSpeedBoost() {
+        val restore = speedBeforeBoost
+        speedBeforeBoost = null
+        val wasActive = mutableSpeedBoostActive.value
+        mutableSpeedBoostActive.value = false
+        if (restore != null && wasActive && isPlayable()) {
+            controller.setOption("speed", decimal(restore))
+            syncEffectiveShader()
         }
     }
 
@@ -1252,9 +1312,11 @@ class PlayerViewModel(
     }
 
     private fun resetPlayerControls() {
+        endSpeedBoost()
         mutableTouchLocked.value = false
         mutableVideoTransform.value = VideoTransform()
         cancelAutoNext()
+        mutableChapters.value = emptyList()
         mutableSkipPrompt.value = null
         openingTarget = null
         skipDismissed = false

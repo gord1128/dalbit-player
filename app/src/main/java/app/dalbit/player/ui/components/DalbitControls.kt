@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -32,9 +33,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,10 +50,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dalbit.player.R
 import app.dalbit.player.ui.theme.DalbitTheme
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
 
 /*
  * The only button, selection and row grammar the app uses (see docs/superpowers/plans/
@@ -57,7 +68,48 @@ import app.dalbit.player.ui.theme.DalbitTheme
  * text button, bare icon button; one segmented control; grouped rows with dividers.
  */
 
-private val PillShape = RoundedCornerShape(percent = 50)
+private val ButtonShape = RoundedCornerShape(10.dp)
+private val SegmentedTrackShape = RoundedCornerShape(8.dp)
+private val SegmentedActiveShape = RoundedCornerShape(6.dp)
+
+/** Ambient artwork backdrop captured by LibraryScreen for real-time Liquid Glass surfaces. */
+val LocalLibraryBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+
+/**
+ * Applies Kyant0 AndroidLiquidGlass (`drawBackdrop` + vibrancy/blur/lens) when [backdrop] is
+ * provided, falling back to a flat translucent surface when unavailable (tests/video overlay).
+ */
+fun Modifier.liquidGlass(
+    backdrop: Backdrop?,
+    shape: Shape,
+    tint: Color,
+    blurRadius: Dp = 20.dp,
+    refractionHeight: Dp = 8.dp,
+    refractionAmount: Dp = 16.dp,
+    subtleHighlight: Boolean = false,
+): Modifier {
+    if (backdrop == null) {
+        return clip(shape).background(tint)
+    }
+    return drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = {
+            vibrancy()
+            blur(blurRadius.toPx())
+            if (refractionHeight > 0.dp && refractionAmount > 0.dp) {
+                lens(refractionHeight.toPx(), refractionAmount.toPx())
+            }
+        },
+        highlight = if (subtleHighlight) {
+            { Highlight.Ambient.copy(alpha = 0.20f, width = 0.5.dp) }
+        } else {
+            null
+        },
+        shadow = null,
+        onDrawSurface = { drawRect(tint) },
+    )
+}
 
 @Composable
 private fun Pill(
@@ -68,28 +120,33 @@ private fun Pill(
     modifier: Modifier,
     @DrawableRes leadingIcon: Int?,
     enabled: Boolean,
-    border: Color? = null,
 ) {
-    Row(
+    Box(
         modifier = modifier
             .sizeIn(minHeight = 48.dp)
-            .clip(PillShape)
-            .background(if (enabled) background else background.copy(alpha = background.alpha * 0.4f))
-            .then(if (border != null) Modifier.border(1.dp, border, PillShape) else Modifier)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            .clip(ButtonShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        val tint = if (enabled) content else content.copy(alpha = 0.5f)
-        if (leadingIcon != null) {
-            Icon(painterResource(leadingIcon), contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Row(
+            modifier = Modifier
+                .height(40.dp)
+                .clip(ButtonShape)
+                .background(if (enabled) background else background.copy(alpha = background.alpha * 0.4f))
+                .padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            val tint = if (enabled) content else content.copy(alpha = 0.5f)
+            if (leadingIcon != null) {
+                Icon(painterResource(leadingIcon), contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            }
+            Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
-        Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 
-/** The one primary action on a surface: light gray pill (pure white glares in a dark room). */
+/** The one primary action on a surface: off-white button (pure white glares in a dark room). */
 @Composable
 fun PrimaryPillButton(
     text: String,
@@ -102,7 +159,7 @@ fun PrimaryPillButton(
     modifier, leadingIcon, enabled,
 )
 
-/** Secondary action: translucent white pill, readable over both the background and a video frame. */
+/** Secondary action: translucent darkroom button, readable over background or video. */
 @Composable
 fun SecondaryPillButton(
     text: String,
@@ -110,7 +167,10 @@ fun SecondaryPillButton(
     modifier: Modifier = Modifier,
     @DrawableRes leadingIcon: Int? = null,
     enabled: Boolean = true,
-) = Pill(text, onClick, DalbitTheme.colors.glassFill, DalbitTheme.colors.onGlassPrimary, modifier, leadingIcon, enabled)
+) = Pill(
+    text, onClick, DalbitTheme.colors.glassFill, DalbitTheme.colors.onGlassPrimary,
+    modifier, leadingIcon, enabled,
+)
 
 /** Destructive confirmation (delete); only inside a confirmation dialog. */
 @Composable
@@ -146,7 +206,7 @@ fun SkipButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier)
     }
 }
 
-/** Floating button over video (unlock): dark capsule with a bright edge. */
+/** Floating button over video (unlock): dark button with a crisp 1dp border. */
 @Composable
 fun OverlayPillButton(
     text: String,
@@ -155,21 +215,28 @@ fun OverlayPillButton(
     @DrawableRes trailingIcon: Int? = null,
     @DrawableRes leadingIcon: Int? = null,
 ) {
-    Row(
+    Box(
         modifier = modifier
             .sizeIn(minHeight = 48.dp)
-            .clip(PillShape)
-            .background(DalbitTheme.colors.glassChip)
-            .border(1.dp, DalbitTheme.colors.glassBorderStrong, PillShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .clip(ButtonShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        val tint = DalbitTheme.colors.onGlassPrimary
-        if (leadingIcon != null) Icon(painterResource(leadingIcon), null, tint = tint, modifier = Modifier.size(18.dp))
-        Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-        if (trailingIcon != null) Icon(painterResource(trailingIcon), null, tint = tint, modifier = Modifier.size(18.dp))
+        Row(
+            modifier = Modifier
+                .height(40.dp)
+                .clip(ButtonShape)
+                .background(DalbitTheme.colors.glassChip)
+                .border(1.dp, DalbitTheme.colors.glassBorderStrong, ButtonShape)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val tint = DalbitTheme.colors.onGlassPrimary
+            if (leadingIcon != null) Icon(painterResource(leadingIcon), null, tint = tint, modifier = Modifier.size(18.dp))
+            Text(text, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            if (trailingIcon != null) Icon(painterResource(trailingIcon), null, tint = tint, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
@@ -200,7 +267,7 @@ fun DalbitIconButton(
     }
 }
 
-/** The one selection control: neutral track, the chosen segment filled with the moonlight accent. */
+/** The one selection control: slim 34 dp track inside a 48 dp touch target, refracting ambient glass when present. */
 @Composable
 fun <T> SegmentedChoice(
     options: List<T>,
@@ -209,33 +276,65 @@ fun <T> SegmentedChoice(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 48 dp outer track with a 3 dp inset leaves the 42 dp item DESIGN.md specifies.
-    Row(
-        modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(3.dp),
+    val backdrop = LocalLibraryBackdrop.current
+    Box(
+        modifier = modifier.height(48.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        options.forEach { option ->
-            val isSelected = option == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(option) }),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label(option),
-                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    // Tabular figures keep a 5-slot speed row from reflowing as digits change.
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .liquidGlass(
+                    backdrop = backdrop,
+                    shape = SegmentedTrackShape,
+                    tint = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (backdrop != null) 0.72f else 1f),
+                    blurRadius = 16.dp,
+                    refractionHeight = 6.dp,
+                    refractionAmount = 12.dp,
+                    subtleHighlight = false,
+                ),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(SegmentedActiveShape)
+                        .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(option) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .clip(SegmentedActiveShape)
+                            .then(
+                                if (isSelected) Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                                else Modifier,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label(option),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -262,12 +361,18 @@ fun GroupedSection(
     title: String? = null,
     footer: String? = null,
     container: Color = MaterialTheme.colorScheme.surfaceContainer,
-    shape: Shape = RoundedCornerShape(12.dp),
+    shape: Shape = RoundedCornerShape(10.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier) {
         if (title != null) SectionHeader(title)
-        Column(Modifier.fillMaxWidth().clip(shape).background(container), content = content)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(container),
+            content = content,
+        )
         if (footer != null) {
             Text(
                 footer,
@@ -455,4 +560,57 @@ fun EmptyState(
 @Composable
 fun ListDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(modifier, thickness = 1.dp, color = DalbitTheme.colors.listDivider)
+}
+
+/** Compact darkroom inline search input shared by Continue Watching and NAS Browser. */
+@Composable
+fun InlineSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    TextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        placeholder = {
+            Text(
+                text = placeholder,
+                color = DalbitTheme.colors.textTertiary,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                painter = painterResource(R.drawable.ic_search),
+                contentDescription = null,
+                tint = DalbitTheme.colors.textTertiary,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        trailingIcon = {
+            DalbitIconButton(
+                icon = R.drawable.ic_close,
+                contentDescription = if (query.isEmpty()) "검색 닫기" else "검색 지우기",
+                onClick = {
+                    if (query.isNotEmpty()) onQueryChange("") else onClose()
+                },
+                tint = MaterialTheme.colorScheme.secondary,
+                iconSize = 18,
+            )
+        },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+        shape = RoundedCornerShape(8.dp),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+            cursorColor = MaterialTheme.colorScheme.primary,
+        ),
+        modifier = modifier.fillMaxWidth(),
+    )
 }

@@ -46,6 +46,21 @@ class PlayerPreferences(context: Context) {
     var debugLog: Boolean
         get() = preferences.getBoolean("debug-log", false)
         set(value) = preferences.edit().putBoolean("debug-log", value).apply()
+
+    var controlBarStyle: ControlBarStyle
+        get() = ControlBarStyle.entries.firstOrNull { it.name == preferences.getString("control-bar-style", null) }
+            ?: ControlBarStyle.Floating
+        set(value) = preferences.edit().putString("control-bar-style", value.name).apply()
+
+    var sidebarCollapsed: Boolean
+        get() = preferences.getBoolean("sidebar-collapsed", false)
+        set(value) = preferences.edit().putBoolean("sidebar-collapsed", value).apply()
+}
+
+/** Player bottom control bar geometry: floating centered capsule (IINA) or docked bottom bar (tablet thumb reach). */
+enum class ControlBarStyle(val label: String) {
+    Floating("플로팅"),
+    BottomWide("하단 고정"),
 }
 
 /** Preferred audio track language; [mpvValue] is mpv's alang list. */

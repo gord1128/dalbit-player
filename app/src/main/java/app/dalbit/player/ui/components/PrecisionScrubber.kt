@@ -24,13 +24,22 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.dalbit.player.playback.MediaChapter
 import app.dalbit.player.ui.theme.DalbitTheme
 import app.dalbit.player.ui.theme.TimecodeStyle
 
+/** Returns the trimmed non-blank title of the chapter active at [positionSeconds], or null. */
+internal fun chapterTitleAt(chapters: List<MediaChapter>, positionSeconds: Double): String? {
+    if (chapters.isEmpty() || !positionSeconds.isFinite()) return null
+    val active = chapters.lastOrNull { it.startSeconds <= positionSeconds + 0.05 } ?: return null
+    return active.title.trim().takeIf { it.isNotEmpty() }
+}
+
 /**
  * Timeline scrubber for the player panel: a 4 dp track, a white played span, a chapter tick per
- * boundary in [chapterStarts], and a 2×14 dp playhead (widened while dragging).
+ * boundary in [chapters] (or [chapterStarts]), and a 2×14 dp playhead (widened while dragging).
  */
 @Composable
 fun PrecisionScrubber(
@@ -40,7 +49,8 @@ fun PrecisionScrubber(
     chapterStarts: List<Double> = emptyList(),
     onSeek: (Double) -> Unit,
     onDragging: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    chapters: List<MediaChapter> = emptyList(),
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
@@ -222,8 +232,11 @@ fun PrecisionScrubber(
         )
 
         // A chapter boundary is a 2×10 dp tick above the track.
+        val tickPositions = remember(chapters, chapterStarts) {
+            if (chapters.isNotEmpty()) chapters.map { it.startSeconds } else chapterStarts
+        }
         if (safeDuration > 0.0) {
-            chapterStarts.forEach { start ->
+            tickPositions.forEach { start ->
                 val fraction = (start / safeDuration).toFloat()
                 if (fraction > 0f && fraction < 1f) {
                     Box(
@@ -260,6 +273,12 @@ fun PrecisionScrubber(
         val previewFraction = if (isDragging) dragProgress else hoverProgress
         if (previewFraction != null && safeDuration > 0.0) {
             val previewSecs = previewFraction * safeDuration
+            val chapterTitle = chapterTitleAt(chapters, previewSecs)
+            val bubbleText = if (chapterTitle != null) {
+                "${ControlCapsule.formatTime(previewSecs)} · $chapterTitle"
+            } else {
+                ControlCapsule.formatTime(previewSecs)
+            }
             val density = LocalDensity.current
             Box(
                 modifier = Modifier
@@ -267,16 +286,18 @@ fun PrecisionScrubber(
                     .offset(
                         x = ((width * previewFraction) - previewWidth / 2)
                             .coerceIn(0.dp, (width - previewWidth).coerceAtLeast(0.dp)),
-                        y = (-26).dp,
+                        y = (-28).dp,
                     )
+                    .widthIn(max = 260.dp)
                     .background(DalbitTheme.colors.glassCapsule, MaterialTheme.shapes.extraSmall)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text(
-                    text = ControlCapsule.formatTime(previewSecs),
+                    text = bubbleText,
                     color = DalbitTheme.colors.onGlassPrimary,
                     style = TimecodeStyle,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

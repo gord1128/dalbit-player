@@ -33,6 +33,7 @@ fun DalbitApp(
     currentBrightness: () -> Float = { 0.7f },
     /** The window is in picture-in-picture, so every overlay must stay out of the way. */
     inPip: Boolean = false,
+    onEnterPip: (() -> Unit)? = null,
 ) {
     val shader by viewModel.shader.collectAsState()
     val shaderFallbackNotice by viewModel.shaderFallbackNotice.collectAsState()
@@ -42,6 +43,8 @@ fun DalbitApp(
     val passthroughAvailable by viewModel.passthroughAvailable.collectAsState()
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val defaultFit by viewModel.defaultFit.collectAsState()
+    val controlBarStyle by viewModel.controlBarStyle.collectAsState()
+    val sidebarCollapsed by viewModel.sidebarCollapsed.collectAsState()
     val autoPlayNext by viewModel.autoPlayNext.collectAsState()
     val debugLog by viewModel.debugLog.collectAsState()
     val loopFile by viewModel.loopFile.collectAsState()
@@ -56,6 +59,9 @@ fun DalbitApp(
     val mediaInfo by viewModel.mediaInfo.collectAsState()
     val recent by viewModel.recent.collectAsState()
     val episodes by viewModel.episodes.collectAsState()
+    val episodePlaylist by viewModel.episodePlaylist.collectAsState()
+    val chapters by viewModel.chapters.collectAsState()
+    val speedBoostActive by viewModel.speedBoostActive.collectAsState()
     val touchLocked by viewModel.touchLocked.collectAsState()
     val skipPrompt by viewModel.skipPrompt.collectAsState()
     val nasServers by nasViewModel.servers.collectAsState()
@@ -156,7 +162,18 @@ fun DalbitApp(
                 hasNext = episodes.next != null,
                 onPrevious = viewModel::playPrevious,
                 onNext = viewModel::playNext,
+                episodePlaylist = episodePlaylist,
+                chapters = chapters,
+                onSelectEpisode = viewModel::openEpisode,
+                controlBarStyle = controlBarStyle,
+                sidebarCollapsed = sidebarCollapsed,
+                onToggleSidebarCollapsed = { viewModel.setSidebarCollapsed(!sidebarCollapsed) },
+                speedBoostActive = speedBoostActive,
+                onSpeedBoostChange = { boosting ->
+                    if (boosting) viewModel.startSpeedBoost() else viewModel.endSpeedBoost()
+                },
                 inPip = inPip,
+                onEnterPip = onEnterPip,
                 currentBrightness = currentBrightness,
                 touchLocked = touchLocked,
                 onSetTouchLocked = viewModel::setTouchLocked,
@@ -182,6 +199,7 @@ fun DalbitApp(
                     preferredAudioLanguage = preferredAudioLanguage,
                     subtitleScale = subtitleScale,
                     autoPlayNext = autoPlayNext,
+                    controlBarStyle = controlBarStyle,
                     debugLog = debugLog,
                     loopFile = loopFile,
                     logText = viewModel::debugLogText,
@@ -193,6 +211,7 @@ fun DalbitApp(
                     onSelectAudioLanguage = viewModel::setPreferredAudioLanguage,
                     onSubtitleScaleChange = viewModel::setSubtitleScale,
                     onToggleAutoPlayNext = viewModel::setAutoPlayNext,
+                    onSelectControlBarStyle = viewModel::setControlBarStyle,
                     onToggleDebugLog = viewModel::setDebugLog,
                     onClearLog = viewModel::clearDebugLog,
                     onToggleLoopFile = viewModel::setLoopFile,

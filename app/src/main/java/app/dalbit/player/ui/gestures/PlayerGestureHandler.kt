@@ -30,7 +30,9 @@ import app.dalbit.player.playback.VideoTransform
 import app.dalbit.player.ui.theme.DalbitTheme
 import app.dalbit.player.ui.theme.TimecodeStyle
 import java.util.Locale
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 enum class GestureZone { LEFT, CENTER, RIGHT }
@@ -102,6 +104,7 @@ fun handleKeyEvent(
     onToggleFullscreen: () -> Unit = {},
     onToggleInspector: () -> Unit = {},
     onToggleSubtitles: () -> Unit = {},
+    onTogglePlaylist: () -> Unit = {},
     onClosePanels: () -> Unit = {},
     /** Shows or hides the video statistics overlay. */
     onToggleStats: () -> Unit = {},
@@ -150,6 +153,10 @@ fun handleKeyEvent(
             onToggleInspector()
             true
         }
+        Key.P -> {
+            onTogglePlaylist()
+            true
+        }
         Key.C -> {
             onToggleSubtitles()
             true
@@ -171,6 +178,7 @@ private enum class DragAxis { NONE, VERTICAL, HORIZONTAL, PAN }
 private const val TRANSFORM_PUSH_INTERVAL_MS = 33L
 internal const val THREE_FINGER_TAP_MS = 300L
 private const val TAP_SUPPRESS_MS = 400L
+private const val LONG_PRESS_SPEED_MS = 420L
 
 /** Travel allowed for a three-finger tap, in touch slops. */
 internal const val THREE_FINGER_TAP_TRAVEL_SLOP_FACTOR = 2f
@@ -210,8 +218,11 @@ fun PlayerGestureOverlay(
     onVideoTransform: (scale: Float, panX: Float, panY: Float) -> Unit = { _, _, _ -> },
     onResetVideoTransform: () -> Unit = {},
     onThreeFingerTap: () -> Unit = {},
+    speedBoostActive: Boolean = false,
+    onSpeedBoostChange: (Boolean) -> Unit = {},
     content: @Composable BoxScope.() -> Unit = {}
 ) {
+    val gestureScope = rememberCoroutineScope()
     var activeHud by remember { mutableStateOf(HudType.NONE) }
     var seekDeltaText by remember { mutableStateOf("") }
     var hudDismissJob by remember { mutableIntStateOf(0) }
@@ -238,6 +249,7 @@ fun PlayerGestureOverlay(
     val latestTransformChange by rememberUpdatedState(onVideoTransform)
     val latestResetTransform by rememberUpdatedState(onResetVideoTransform)
     val latestThreeFingerTap by rememberUpdatedState(onThreeFingerTap)
+    val latestSpeedBoostChange by rememberUpdatedState(onSpeedBoostChange)
 
     LaunchedEffect(activeHud, hudDismissJob, hudHeld) {
         if (activeHud != HudType.NONE && !hudHeld) {
@@ -293,6 +305,8 @@ fun PlayerGestureOverlay(
                         var level = 0f
                         var startLevel = 0f
                         var reportedPercent = -1
+                        var longPressJob: Job? = null
+                        var speedBoosting = false
 
                         // Pan state while one finger drags the zoomed video (kept locally so the
                         // throttle never drops accumulated movement).
@@ -353,8 +367,19 @@ fun PlayerGestureOverlay(
                             latestTransformChange(scale, pan.x, pan.y)
                         }
 
+                        fun stopSpeedBoost(suppressTap: Boolean) {
+                            longPressJob?.cancel()
+                            longPressJob = null
+                            if (speedBoosting) {
+                                speedBoosting = false
+                                if (suppressTap) tapSuppressedUntil = now() + TAP_SUPPRESS_MS
+                                latestSpeedBoostChange(false)
+                            }
+                        }
+
                         /** A second finger cancels the one-finger drag without keeping its change. */
                         fun cancelSingle() {
+                            stopSpeedBoost(suppressTap = true)
                             if (axis == DragAxis.VERTICAL) {
                                 if (singleZone == GestureZone.RIGHT) latestVolumeChange(startLevel)
                                 else latestBrightnessChange(startLevel)
@@ -437,6 +462,7 @@ fun PlayerGestureOverlay(
                             }
 
                             if (pressed.isEmpty()) {
+                                stopSpeedBoost(suppressTap = true)
                                 if (pinching) endPinch()
                                 if (axis == DragAxis.PAN) latestTransformChange(panScale, panNow.x, panNow.y)
                                 if (axis == DragAxis.HORIZONTAL && seekDelta != 0.0) latestSeekRelative(seekDelta)
@@ -490,17 +516,33 @@ fun PlayerGestureOverlay(
                             val change = pressed[0]
                             if (single == null) {
                                 if (!change.previousPressed) {
-                                    single = change.id
+                                    stopSpeedBoost(suppressTap = false)
+                                    val pointerId = change.id
+                                    single = pointerId
                                     singleZone = classifyGestureZone(change.position.x, totalWidth)
                                     downPosition = change.position
                                     axis = null
                                     seekDelta = 0.0
                                     hudHeld = false
+                                    longPressJob = gestureScope.launch {
+                                        delay(LONG_PRESS_SPEED_MS)
+                                        if (single == pointerId && axis == null && !pinching && multiStartPositions == null) {
+                                            speedBoosting = true
+                                            tapSuppressedUntil = now() + 60_000L
+                                            latestSpeedBoostChange(true)
+                                        }
+                                    }
                                 }
                                 continue
                             }
                             if (change.id != single) {
+                                stopSpeedBoost(suppressTap = true)
                                 single = null
+                                continue
+                            }
+
+                            if (speedBoosting) {
+                                change.consume()
                                 continue
                             }
 
@@ -508,6 +550,8 @@ fun PlayerGestureOverlay(
                             if (axis == null) {
                                 val traveled = change.position - downPosition
                                 if (traveled.getDistance() < touchSlop) continue
+                                longPressJob?.cancel()
+                                longPressJob = null
                                 val zoomed = latestTransform.scale > 1.01f
                                 val picked = when (singleZone) {
                                     GestureZone.CENTER -> when {
@@ -591,7 +635,11 @@ fun PlayerGestureOverlay(
                                 DragAxis.NONE, null -> Unit
                             }
                             change.consume()
-                        } } finally { hudHeld = false; pinchHudScale = null }
+                        } } finally {
+                            stopSpeedBoost(suppressTap = false)
+                            hudHeld = false
+                            pinchHudScale = null
+                        }
                     }
                 }
         ) {
@@ -649,6 +697,17 @@ fun PlayerGestureOverlay(
             // Zoom feedback: the live scale while pinching.
             val liveScale = pinchHudScale
             val zoomed = videoTransform.scale > 1.01f
+            AnimatedVisibility(
+                visible = speedBoostActive && activeHud == HudType.NONE && liveScale == null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = 32.dp),
+            ) {
+                ZoomChip(text = "2.0× 재생 중")
+            }
             AnimatedVisibility(
                 visible = liveScale != null,
                 enter = fadeIn(),

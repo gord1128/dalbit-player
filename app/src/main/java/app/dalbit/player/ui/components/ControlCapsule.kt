@@ -3,6 +3,7 @@ package app.dalbit.player.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -13,12 +14,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.dalbit.player.R
+import app.dalbit.player.playback.ControlBarStyle
+import app.dalbit.player.playback.MediaChapter
 import app.dalbit.player.playback.PlaybackTimeline
 import app.dalbit.player.playback.VideoFit
 import app.dalbit.player.ui.theme.DalbitTheme
@@ -55,11 +60,11 @@ object ControlCapsule {
     }
 }
 
-private val CapsuleShape = RoundedCornerShape(16.dp)
+private val CapsuleShape = RoundedCornerShape(14.dp)
 
 /**
- * The floating playback panel: one row of transport plus the auxiliary buttons, and a timeline
- * row. Below 480 dp the auxiliary buttons drop to their own row so the five transport targets fit.
+ * Playback panel: either a centered floating IINA glass capsule or a full-width docked darkroom
+ * bottom bar for two-handed tablet thumb reach. Below 492 dp the auxiliary buttons drop to their own row.
  */
 @Composable
 fun ControlCapsule(
@@ -81,24 +86,44 @@ fun ControlCapsule(
     onLock: () -> Unit = {},
     /** Chapter boundaries for the scrubber ticks; empty when the engine reports no chapters. */
     chapterStarts: List<Double> = emptyList(),
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    style: ControlBarStyle = ControlBarStyle.Floating,
+    chapters: List<MediaChapter> = emptyList(),
+    onOpenSubtitlesTab: () -> Unit = {},
+    onOpenVideoTab: () -> Unit = {},
 ) {
-    BoxWithConstraints(
-        modifier = modifier
+    val containerModifier = when (style) {
+        ControlBarStyle.Floating -> modifier
             .widthIn(max = 600.dp)
             .fillMaxWidth()
             .clip(CapsuleShape)
             .background(DalbitTheme.colors.glassCapsule)
-            .border(width = 1.dp, color = DalbitTheme.colors.glassBorder, shape = CapsuleShape)
+            .border(1.dp, DalbitTheme.colors.glassBorder, CapsuleShape)
             // Keep taps on the capsule from reaching the gesture overlay behind it.
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
+
+        ControlBarStyle.BottomWide -> modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.35f to Color.Black.copy(alpha = 0.68f),
+                    1f to Color.Black.copy(alpha = 0.90f),
+                )
+            )
+            .pointerInput(Unit) { detectTapGestures { } }
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+            )
+            .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 12.dp)
+    }
+
+    BoxWithConstraints(modifier = containerModifier) {
         // 492 dp is the width at which two 48 dp auxiliary buttons still fit beside the 276 dp
         // transport group; anything narrower drops them to their own row.
         val narrow = maxWidth < 492.dp
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Row 1: auxiliary · transport · auxiliary.
+        val controlsSection: @Composable () -> Unit = {
             Row(
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -109,42 +134,29 @@ fun ControlCapsule(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Start
                     ) {
-                        SubtitlesButton(enabled = subtitlesEnabled, onClick = onToggleSubtitles)
-                        FitButton(fitLabel = fitLabel, onClick = onCycleFit)
+                        SubtitlesButton(
+                            enabled = subtitlesEnabled,
+                            onClick = onToggleSubtitles,
+                            onLongClick = onOpenSubtitlesTab,
+                        )
+                        FitButton(
+                            fitLabel = fitLabel,
+                            onClick = onCycleFit,
+                            onLongClick = onOpenVideoTab,
+                        )
                     }
                 }
 
-                Row(
+                TransportCluster(
+                    playing = playing,
+                    hasPrevious = hasPrevious,
+                    hasNext = hasNext,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onTogglePlay = onTogglePlay,
+                    onSeekRelative = onSeekRelative,
                     modifier = if (narrow) Modifier.fillMaxWidth() else Modifier,
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    EpisodeButton(
-                        icon = painterResource(R.drawable.ic_skip_previous),
-                        contentDescription = "이전 화",
-                        enabled = hasPrevious,
-                        onClick = onPrevious,
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    SeekStep(
-                        icon = painterResource(R.drawable.ic_replay_10),
-                        contentDescription = "10초 뒤로",
-                        onClick = { onSeekRelative(-10.0) },
-                    )
-                    PlayButton(playing = playing, onClick = onTogglePlay)
-                    SeekStep(
-                        icon = painterResource(R.drawable.ic_forward_10),
-                        contentDescription = "10초 앞으로",
-                        onClick = { onSeekRelative(10.0) },
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    EpisodeButton(
-                        icon = painterResource(R.drawable.ic_skip_next),
-                        contentDescription = "다음 화",
-                        enabled = hasNext,
-                        onClick = onNext,
-                    )
-                }
+                )
 
                 if (!narrow) {
                     Row(
@@ -171,8 +183,16 @@ fun ControlCapsule(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SubtitlesButton(enabled = subtitlesEnabled, onClick = onToggleSubtitles)
-                    FitButton(fitLabel = fitLabel, onClick = onCycleFit)
+                    SubtitlesButton(
+                        enabled = subtitlesEnabled,
+                        onClick = onToggleSubtitles,
+                        onLongClick = onOpenSubtitlesTab,
+                    )
+                    FitButton(
+                        fitLabel = fitLabel,
+                        onClick = onCycleFit,
+                        onLongClick = onOpenVideoTab,
+                    )
                     Spacer(Modifier.weight(1f))
                     IconAction(
                         icon = painterResource(R.drawable.ic_lock),
@@ -186,10 +206,14 @@ fun ControlCapsule(
                     )
                 }
             }
+        }
 
-            // Row 2: elapsed — track — remaining. 48 dp so the scrubber keeps its full touch height.
+        val scrubberSection: @Composable () -> Unit = {
             Row(
-                modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(horizontal = if (style == ControlBarStyle.BottomWide) 4.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -211,6 +235,7 @@ fun ControlCapsule(
                     durationSeconds = dur,
                     bufferPercent = bufferPercent,
                     chapterStarts = chapterStarts,
+                    chapters = chapters,
                     onSeek = onSeekTo,
                     onDragging = onDragging,
                     modifier = Modifier.weight(1f)
@@ -224,6 +249,63 @@ fun ControlCapsule(
                 )
             }
         }
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+            when (style) {
+                ControlBarStyle.Floating -> {
+                    controlsSection()
+                    scrubberSection()
+                }
+                ControlBarStyle.BottomWide -> {
+                    scrubberSection()
+                    controlsSection()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransportCluster(
+    playing: Boolean,
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onSeekRelative: (Double) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        EpisodeButton(
+            icon = painterResource(R.drawable.ic_skip_previous),
+            contentDescription = "이전 화",
+            enabled = hasPrevious,
+            onClick = onPrevious,
+        )
+        Spacer(Modifier.width(14.dp))
+        SeekStep(
+            icon = painterResource(R.drawable.ic_replay_10),
+            contentDescription = "10초 뒤로",
+            onClick = { onSeekRelative(-10.0) },
+        )
+        PlayButton(playing = playing, onClick = onTogglePlay)
+        SeekStep(
+            icon = painterResource(R.drawable.ic_forward_10),
+            contentDescription = "10초 앞으로",
+            onClick = { onSeekRelative(10.0) },
+        )
+        Spacer(Modifier.width(14.dp))
+        EpisodeButton(
+            icon = painterResource(R.drawable.ic_skip_next),
+            contentDescription = "다음 화",
+            enabled = hasNext,
+            onClick = onNext,
+        )
     }
 }
 
@@ -294,12 +376,17 @@ private fun SeekStep(icon: Painter, contentDescription: String, onClick: () -> U
  * 24 dp centre line of every capsule icon and the dot hangs below it, so toggling never shifts.
  */
 @Composable
-private fun SubtitlesButton(enabled: Boolean, onClick: () -> Unit) {
+private fun SubtitlesButton(enabled: Boolean, onClick: () -> Unit, onLongClick: () -> Unit = {}) {
     Box(
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick),
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = "자막 설정 열기",
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -321,14 +408,28 @@ private fun SubtitlesButton(enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Cycles the screen-fit mode; the icon carries no text label. */
+/** Cycles the screen-fit mode; long-press jumps straight to video settings. */
 @Composable
-private fun FitButton(fitLabel: String, onClick: () -> Unit) {
-    IconAction(
-        icon = painterResource(R.drawable.ic_fit_screen),
-        contentDescription = "화면 맞춤 · $fitLabel",
-        onClick = onClick,
-    )
+private fun FitButton(fitLabel: String, onClick: () -> Unit, onLongClick: () -> Unit = {}) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = "영상 설정 열기",
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_fit_screen),
+            contentDescription = "화면 맞춤 · $fitLabel",
+            tint = DalbitTheme.colors.onGlassPrimary,
+            modifier = Modifier.size(24.dp),
+        )
+    }
 }
 
 /** 48 dp touch target for a single glass icon action (lock, fit, inspector). */

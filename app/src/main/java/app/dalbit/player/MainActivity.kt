@@ -302,6 +302,7 @@ class MainActivity : ComponentActivity() {
                 currentVolume = ::currentVolumeFraction,
                 currentBrightness = ::currentBrightness,
                 inPip = inPip.value,
+                onEnterPip = if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) ::enterPip else null,
             )
         }
 
@@ -403,8 +404,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Auto-enter only while a video plays; the ratio and the play/pause action are always current. */
-    private fun updatePipParams() {
-        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+    private fun buildPipParams(): PictureInPictureParams {
         val state = viewModel.state.value
         val playing = (state as? PlaybackState.Ready)?.isPlaying == true
         val params = PictureInPictureParams.Builder()
@@ -413,7 +413,20 @@ class MainActivity : ComponentActivity() {
         if (state is PlaybackState.Ready || state is PlaybackState.Ended) {
             params.setActions(listOf(pipAction(playing)))
         }
-        setPictureInPictureParams(params.build())
+        return params.build()
+    }
+
+    private fun updatePipParams() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        setPictureInPictureParams(buildPipParams())
+    }
+
+    private fun enterPip() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        val state = viewModel.state.value
+        if (state is PlaybackState.Ready || state is PlaybackState.Ended) {
+            runCatching { enterPictureInPictureMode(buildPipParams()) }
+        }
     }
 
     private fun pipAspectRatio(): Rational {

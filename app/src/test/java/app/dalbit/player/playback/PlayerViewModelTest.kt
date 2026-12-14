@@ -940,6 +940,62 @@ class PlayerViewModelTest {
         assertEquals("60fps 영상이라 FSR로 재생 중", viewModel.shaderFallbackNotice.value)
     }
 
+    @Test
+    fun `chapters and full episode playlist are exposed during playback`() {
+        val controller = FakePlaybackController().apply {
+            chapterList = listOf(
+                MediaChapter("Cold Open", 0.0),
+                MediaChapter("Opening", 95.0),
+                MediaChapter("Part A", 185.0),
+            )
+        }
+        val folder = listOf("ep01.mkv", "ep02.mkv", "ep03.mkv").map {
+            Episode(Uri.parse("content://tree/doc/$it"), it)
+        }
+        val viewModel = PlayerViewModel(controller, listEpisodes = { _, _ -> folder })
+        viewModel.openMedia(folder[1].uri, folder[1].name)
+        idle()
+        controller.status = PlaybackStatus.Playing
+        viewModel.refreshPlaybackState()
+
+        assertEquals(controller.chapterList, viewModel.chapters.value)
+        assertEquals(EpisodePlaylist(folder, 1), viewModel.episodePlaylist.value)
+
+        viewModel.closeMedia()
+        assertEquals(emptyList<MediaChapter>(), viewModel.chapters.value)
+        assertEquals(EpisodePlaylist(), viewModel.episodePlaylist.value)
+    }
+
+    @Test
+    fun `speed boost temporarily raises speed and restores prior speed cleanly`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        play(viewModel, controller, video)
+
+        viewModel.setSpeed(1.25)
+        assertEquals("1.25", controller.options["speed"])
+
+        viewModel.startSpeedBoost(2.0)
+        assertEquals(true, viewModel.speedBoostActive.value)
+        assertEquals("2.00", controller.options["speed"])
+        assertEquals(1.25, viewModel.options.value.speed, 0.001)
+
+        viewModel.endSpeedBoost()
+        assertEquals(false, viewModel.speedBoostActive.value)
+        assertEquals("1.25", controller.options["speed"])
+    }
+
+    @Test
+    fun `sidebarCollapsed defaults to false and updates state cleanly`() {
+        val controller = FakePlaybackController()
+        val viewModel = PlayerViewModel(controller)
+        assertEquals(false, viewModel.sidebarCollapsed.value)
+        viewModel.setSidebarCollapsed(true)
+        assertEquals(true, viewModel.sidebarCollapsed.value)
+        viewModel.setSidebarCollapsed(false)
+        assertEquals(false, viewModel.sidebarCollapsed.value)
+    }
+
     private fun play(viewModel: PlayerViewModel, controller: FakePlaybackController, uri: Uri, persistent: Boolean = false) {
         viewModel.openMedia(uri, "movie.mkv", persistent)
         idle()

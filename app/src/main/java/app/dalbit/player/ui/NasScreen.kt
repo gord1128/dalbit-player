@@ -2,6 +2,7 @@ package app.dalbit.player.ui
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -9,6 +10,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +42,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -55,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
@@ -82,11 +86,16 @@ import app.dalbit.player.ui.components.DangerPillButton
 import app.dalbit.player.ui.components.EmptyState
 import app.dalbit.player.ui.components.GroupDivider
 import app.dalbit.player.ui.components.GroupedSection
+import app.dalbit.player.ui.components.InlineSearchField
 import app.dalbit.player.ui.components.ListDivider
+import app.dalbit.player.ui.components.LocalLibraryBackdrop
 import app.dalbit.player.ui.components.PrimaryPillButton
 import app.dalbit.player.ui.components.SecondaryPillButton
 import app.dalbit.player.ui.components.SegmentedChoice
+import app.dalbit.player.ui.components.liquidGlass
+import app.dalbit.player.ui.library.displayMediaTitle
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.TimecodeStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -124,6 +133,43 @@ private enum class FolderSort(val label: String) { Name("이름"), Size("크기"
 /** Fixed status column width so the header and the rows line up. */
 private val BrowserStatusWidth = 120.dp
 
+internal data class FolderResumeCandidate(
+    val entry: SmbEntry,
+    val progress: RecentMedia?,
+    val watchedCount: Int,
+    val totalCount: Int,
+)
+
+/**
+ * Finds the best episode to resume in a naturally ordered folder listing: the most recently updated
+ * in-progress episode, or else the first unwatched episode right after the last completed one.
+ */
+internal fun findFolderResumeCandidate(
+    videos: List<SmbEntry>,
+    progressFor: (SmbEntry) -> RecentMedia?,
+): FolderResumeCandidate? {
+    if (videos.isEmpty()) return null
+    val progressList = videos.map { it to progressFor(it) }
+    val watchedCount = progressList.count { (_, media) ->
+        media != null && (media.completed || media.positionSeconds > 0.0)
+    }
+    if (watchedCount == 0) return null
+    val inProgress = progressList
+        .filter { (_, media) -> media != null && !media.completed && media.positionSeconds > 0.0 }
+        .maxByOrNull { (_, media) -> media!!.updatedAt }
+    if (inProgress != null) {
+        return FolderResumeCandidate(inProgress.first, inProgress.second, watchedCount, videos.size)
+    }
+    val lastCompletedIndex = progressList.indexOfLast { (_, media) -> media?.completed == true }
+    if (lastCompletedIndex < 0) return null
+    val nextUnwatched = (lastCompletedIndex + 1 until progressList.size)
+        .asSequence()
+        .map { progressList[it] }
+        .firstOrNull { (_, media) -> media == null || (!media.completed && media.positionSeconds <= 0.0) }
+        ?: return null
+    return FolderResumeCandidate(nextUnwatched.first, nextUnwatched.second, watchedCount, videos.size)
+}
+
 /**
  * The shell's body while a network folder is open (sidebar excluded): a path line with the back
  * button and the local sort choice, then one list of folders and videos, then a count line.
@@ -144,6 +190,9 @@ fun NasBrowserPane(
 ) {
     val error = browser.error
     var sort by remember(browser.server.id) { mutableStateOf(FolderSort.Name) }
+    var searchOpen by remember(browser.server.id, browser.path) { mutableStateOf(false) }
+    var searchQuery by remember(browser.server.id, browser.path) { mutableStateOf("") }
+    var unwatchedOnly by remember(browser.server.id, browser.path) { mutableStateOf(false) }
     val steps = remember(browser.server.name, browser.path) {
         listOf(browser.server.name) + browser.path.split('/').filter { it.isNotEmpty() }
     }
@@ -163,19 +212,51 @@ fun NasBrowserPane(
             )
         }
     }
+    val naturalVideos = remember(videos) {
+        videos.sortedWith(compareBy(VideoFiles.naturalOrder) { it.name })
+    }
+    val resumeCandidate = findFolderResumeCandidate(naturalVideos) { entry ->
+        progressFor(browser.entryUri(entry))
+    }
+    val hasWatched = (resumeCandidate?.watchedCount ?: 0) > 0 || naturalVideos.any { progressFor(browser.entryUri(it)) != null }
+    val trimmedQuery = if (searchOpen) searchQuery.trim() else ""
+    val visibleFolders = remember(orderedFolders, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) orderedFolders
+        else orderedFolders.filter { it.name.contains(trimmedQuery, ignoreCase = true) }
+    }
+    val visibleVideos = orderedVideos.filter { entry ->
+        val matchesQuery = trimmedQuery.isEmpty() ||
+            entry.name.contains(trimmedQuery, ignoreCase = true) ||
+            displayMediaTitle(entry.name).contains(trimmedQuery, ignoreCase = true)
+        val matchesUnwatched = !unwatchedOnly || progressFor(browser.entryUri(entry))?.completed != true
+        matchesQuery && matchesUnwatched
+    }
     // Folders report no size, so 크기 only reorders videos; without two sized videos the choice is dead.
     val sizedVideos = remember(videos) { videos.count { it.size > 0 } }
 
-    Column(modifier = modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp)) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val horizontal = if (maxWidth >= 600.dp) 40.dp else 24.dp
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = horizontal, vertical = 24.dp)) {
         BrowserPathRow(
             steps = steps,
             showBack = browser.path.isNotEmpty(),
             backEnabled = !browser.loading,
             sort = sort,
             showSort = error == null && sizedVideos >= 2,
+            showSearch = error == null && browser.entries.isNotEmpty(),
+            searchOpen = searchOpen,
             pinned = pinned,
             onGoUp = onGoUp,
             onSort = { sort = it },
+            onToggleSearch = {
+                if (searchOpen) {
+                    searchQuery = ""
+                    unwatchedOnly = false
+                    searchOpen = false
+                } else {
+                    searchOpen = true
+                }
+            },
             onTogglePin = onTogglePin,
             // Step 0 is the server (share root); step i is the first i path segments.
             onStep = { index ->
@@ -183,6 +264,31 @@ fun NasBrowserPane(
             },
             navEnabled = !browser.loading,
         )
+        if (searchOpen && error == null && browser.entries.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                InlineSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "이 폴더에서 검색",
+                    onClose = {
+                        searchQuery = ""
+                        unwatchedOnly = false
+                        searchOpen = false
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                if (hasWatched && videos.isNotEmpty()) {
+                    UnwatchedFilterPill(
+                        selected = unwatchedOnly,
+                        onClick = { unwatchedOnly = !unwatchedOnly },
+                    )
+                }
+            }
+        }
         when {
             browser.loading -> LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -206,20 +312,46 @@ fun NasBrowserPane(
                 modifier = Modifier.padding(top = 120.dp),
             )
 
+            visibleFolders.isEmpty() && visibleVideos.isEmpty() -> EmptyState(
+                title = "일치하는 항목이 없습니다",
+                body = "검색어나 필터를 바꾸어 다시 확인하세요.",
+                modifier = Modifier.padding(top = 80.dp),
+                actions = {
+                    SecondaryPillButton(
+                        text = "필터 초기화",
+                        onClick = {
+                            searchQuery = ""
+                            unwatchedOnly = false
+                        },
+                    )
+                },
+            )
+
             else -> {
+                if (resumeCandidate != null && !searchOpen && !unwatchedOnly) {
+                    Spacer(Modifier.height(10.dp))
+                    FolderResumeBanner(
+                        candidate = resumeCandidate,
+                        onOpen = {
+                            val target = resumeCandidate.entry
+                            onOpenVideo(browser.entryUri(target), target.name)
+                        },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
                 BrowserListHeader()
                 // Keyed rows keep the old first row in view after a re-sort; show the new order from its top.
                 val listState = rememberLazyListState()
-                LaunchedEffect(sort) { listState.scrollToItem(0) }
+                LaunchedEffect(sort, trimmedQuery, unwatchedOnly) { listState.scrollToItem(0) }
                 LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                    items(orderedFolders, key = { "d:${it.name}" }) { entry ->
+                    items(visibleFolders, key = { "d:${it.name}" }) { entry ->
                         BrowserRow(
                             icon = R.drawable.ic_folder,
                             name = entry.name,
                             onClick = { onOpenFolder(entry.name) },
                         )
                     }
-                    items(orderedVideos, key = { "f:${it.name}" }) { entry ->
+                    items(visibleVideos, key = { "f:${it.name}" }) { entry ->
                         val uri = browser.entryUri(entry)
                         BrowserRow(
                             icon = R.drawable.ic_movie,
@@ -234,12 +366,13 @@ fun NasBrowserPane(
                     }
                 }
                 Text(
-                    text = "영상 ${orderedVideos.size}개 · 폴더 ${orderedFolders.size}개",
+                    text = "영상 ${visibleVideos.size}개 · 폴더 ${visibleFolders.size}개",
                     color = DalbitTheme.colors.textTertiary,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(start = 12.dp, top = 12.dp),
                 )
             }
+        }
         }
     }
 }
@@ -255,9 +388,12 @@ private fun BrowserPathRow(
     backEnabled: Boolean,
     sort: FolderSort,
     showSort: Boolean,
+    showSearch: Boolean,
+    searchOpen: Boolean,
     pinned: Boolean,
     onGoUp: () -> Unit,
     onSort: (FolderSort) -> Unit,
+    onToggleSearch: () -> Unit,
     onTogglePin: () -> Unit,
     onStep: (Int) -> Unit,
     navEnabled: Boolean,
@@ -327,6 +463,14 @@ private fun BrowserPathRow(
                 }
             }
         }
+        if (showSearch) {
+            DalbitIconButton(
+                icon = R.drawable.ic_search,
+                contentDescription = if (searchOpen) "검색 닫기" else "폴더 내 검색",
+                onClick = onToggleSearch,
+                tint = if (searchOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+            )
+        }
         DalbitIconButton(
             icon = R.drawable.ic_pin,
             contentDescription = if (pinned) "고정 해제" else "폴더 고정",
@@ -342,6 +486,104 @@ private fun BrowserPathRow(
                 modifier = Modifier.padding(start = 12.dp).width(140.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun UnwatchedFilterPill(selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    val backdrop = LocalLibraryBackdrop.current
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .height(34.dp)
+                .liquidGlass(
+                    backdrop = backdrop,
+                    shape = shape,
+                    tint = if (selected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    blurRadius = 14.dp,
+                    refractionHeight = 4.dp,
+                    refractionAmount = 10.dp,
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "안 본 화만",
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FolderResumeBanner(candidate: FolderResumeCandidate, onOpen: () -> Unit) {
+    val media = candidate.progress
+    val duration = media?.durationSeconds
+    val resuming = media != null && !media.completed && media.positionSeconds > 0.0
+    val header = if (resuming) "이어서 보기" else "다음 화 보기"
+    val timeText = when {
+        !resuming -> "새 화"
+        duration != null && duration > 0.0 ->
+            "${ControlCapsule.formatTime(media.positionSeconds)} / ${ControlCapsule.formatTime(duration)}"
+        else -> "${ControlCapsule.formatTime(media.positionSeconds)}까지"
+    }
+    val shape = RoundedCornerShape(10.dp)
+    val backdrop = LocalLibraryBackdrop.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .liquidGlass(
+                backdrop = backdrop,
+                shape = shape,
+                tint = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.82f),
+                blurRadius = 20.dp,
+                refractionHeight = 6.dp,
+                refractionAmount = 14.dp,
+            )
+            .clickable(role = Role.Button, onClick = onOpen)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_play),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "$header · ${candidate.watchedCount}/${candidate.totalCount}화 시청",
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = displayMediaTitle(candidate.entry.name),
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = timeText,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = TimecodeStyle,
+            maxLines = 1,
+        )
     }
 }
 
@@ -600,7 +842,7 @@ fun NetworkFolderDialog(
         Surface(
             modifier = Modifier.padding(24.dp).widthIn(max = 560.dp).fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
@@ -671,7 +913,19 @@ fun NetworkFolderDialog(
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f),
                             )
-                            Switch(checked = secure, onCheckedChange = null, enabled = !saving)
+                            Switch(
+                                checked = secure,
+                                onCheckedChange = null,
+                                enabled = !saving,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                    checkedBorderColor = Color.Transparent,
+                                    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    uncheckedBorderColor = Color.Transparent,
+                                ),
+                            )
                         }
                         if (!secure) {
                             Text(
@@ -930,7 +1184,7 @@ fun TrustCertificateDialog(
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .verticalScroll(rememberScrollState()),
         ) {
             Row(
@@ -964,7 +1218,7 @@ fun TrustCertificateDialog(
             )
             GroupedSection(
                 modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp),
-                container = MaterialTheme.colorScheme.surfaceContainerLow,
+                container = MaterialTheme.colorScheme.surfaceContainer,
                 shape = RoundedCornerShape(10.dp),
             ) {
                 TrustFactRow(label = "발급 대상", value = commonName(prompt.subject))
@@ -1053,7 +1307,7 @@ fun DeleteFolderDialog(server: SmbServer, onConfirm: () -> Unit, onDismiss: () -
         Surface(
             modifier = Modifier.padding(24.dp).widthIn(max = 400.dp).fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             Column {
                 Text(

@@ -1,0 +1,11 @@
+<!-- Material Symbols style left dock / sidebar toggle icon (weight 300), #FFFFFF fill. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M200,180 H760 A80,80 0 0 1 840,260 V700 A80,80 0 0 1 760,780 H200 A80,80 0 0 1 120,700 V260 A80,80 0 0 1 200,180 Z M208,240 A28,28 0 0 0 180,268 V692 A28,28 0 0 0 208,720 H752 A28,28 0 0 0 780,692 V268 A28,28 0 0 0 752,240 Z M360,210 H420 V750 H360 Z" />
+</vector>

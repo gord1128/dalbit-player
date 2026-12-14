@@ -3,6 +3,7 @@ package app.dalbit.player.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -38,6 +39,10 @@ import android.net.Uri
 import app.dalbit.player.R
 import app.dalbit.player.data.FolderPin
 import app.dalbit.player.data.SmbServer
+import app.dalbit.player.playback.ControlBarStyle
+import app.dalbit.player.playback.Episode
+import app.dalbit.player.playback.EpisodePlaylist
+import app.dalbit.player.playback.MediaChapter
 import app.dalbit.player.playback.MediaInfo
 import app.dalbit.player.playback.MediaTrack
 import app.dalbit.player.playback.PlaybackOptions
@@ -47,20 +52,27 @@ import app.dalbit.player.playback.RecentMedia
 import app.dalbit.player.playback.SkipTarget
 import app.dalbit.player.ui.components.ControlCapsule
 import app.dalbit.player.ui.components.DalbitIconButton
+import app.dalbit.player.ui.components.InspectorTab
 import app.dalbit.player.ui.components.OverlayPillButton
 import app.dalbit.player.ui.components.PlaybackStatsOverlay
+import app.dalbit.player.ui.components.PlaylistChaptersDrawer
 import app.dalbit.player.ui.components.PrimaryPillButton
+import app.dalbit.player.ui.components.SecondaryPillButton
 import app.dalbit.player.ui.components.SkipButton
+import app.dalbit.player.ui.library.displayMediaTitle
 import app.dalbit.player.ui.gestures.PlayerGestureOverlay
 import app.dalbit.player.ui.gestures.handleKeyEvent
 import app.dalbit.player.ui.gestures.isStatsChord
 import app.dalbit.player.ui.theme.DalbitTheme
+import app.dalbit.player.ui.theme.TimecodeStyle
 import app.dalbit.player.ui.library.LibraryDestination
 import app.dalbit.player.ui.library.LibraryScreen
 import app.dalbit.player.ui.library.PlayerSettingsState
+import app.dalbit.player.playback.ShaderPreset
 import app.dalbit.player.playback.VideoFit
 import app.dalbit.player.playback.VideoTransform
 import androidx.compose.runtime.saveable.rememberSaveable
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 /** Which network-folder dialog is open: adding a new folder or editing [Edit.server]. */
@@ -99,6 +111,7 @@ fun HomeScreen(
     currentBrightness: () -> Float = { 0.7f },
     onVolumeRelative: (Float) -> Unit = {},
     inPip: Boolean = false,
+    onEnterPip: (() -> Unit)? = null,
     touchLocked: Boolean = false,
     onSetTouchLocked: (Boolean) -> Unit = {},
     skipPrompt: SkipTarget? = null,
@@ -127,6 +140,14 @@ fun HomeScreen(
     hasNext: Boolean = false,
     onPrevious: () -> Unit = {},
     onNext: () -> Unit = {},
+    episodePlaylist: EpisodePlaylist = EpisodePlaylist(),
+    chapters: List<MediaChapter> = emptyList(),
+    onSelectEpisode: (Episode) -> Unit = {},
+    controlBarStyle: ControlBarStyle = ControlBarStyle.Floating,
+    sidebarCollapsed: Boolean = false,
+    onToggleSidebarCollapsed: () -> Unit = {},
+    speedBoostActive: Boolean = false,
+    onSpeedBoostChange: (Boolean) -> Unit = {},
     nasServers: List<SmbServer> = emptyList(),
     nasBrowser: NasBrowserState? = null,
     onNasOpenServer: (String) -> Unit = {},
@@ -243,6 +264,12 @@ fun HomeScreen(
     }
 
     var inspectorOpen by remember(mediaKey) { mutableStateOf(false) }
+    var inspectorTab by remember(mediaKey) { mutableStateOf(InspectorTab.Video) }
+    var playlistOpen by remember(mediaKey) { mutableStateOf(false) }
+    val hasPlaylistDrawer = episodePlaylist.items.size > 1 || chapters.isNotEmpty()
+    LaunchedEffect(hasPlaylistDrawer) {
+        if (!hasPlaylistDrawer) playlistOpen = false
+    }
     // A short confirmation after the fit button cycles, so the new label is visible without the drawer.
     var shownFit by remember(mediaKey) { mutableStateOf(options.fit) }
     var fitHud by remember(mediaKey) { mutableStateOf<VideoFit?>(null) }
@@ -268,6 +295,7 @@ fun HomeScreen(
         if (locked) {
             controlsVisible = false
             inspectorOpen = false
+            playlistOpen = false
         } else {
             unlockHintVisible = false
         }
@@ -295,7 +323,11 @@ fun HomeScreen(
     val openBrowser = nasBrowser
     BackHandler(enabled = mediaKey != null || state != PlaybackState.Empty || openBrowser != null || licensesOpen || settingsOpen) {
         when {
-            mediaKey != null -> if (inspectorOpen) inspectorOpen = false else onCloseMedia()
+            mediaKey != null -> when {
+                inspectorOpen -> inspectorOpen = false
+                playlistOpen -> playlistOpen = false
+                else -> onCloseMedia()
+            }
             state != PlaybackState.Empty -> onCloseMedia()
             licensesOpen -> licensesOpen = false
             openBrowser != null && !openBrowser.loading && openBrowser.path.isNotEmpty() -> onNasGoUp()
@@ -307,7 +339,7 @@ fun HomeScreen(
     BackHandler(enabled = locked) { }
 
     val capsuleActuallyVisible =
-        !inPip && !locked && !inspectorOpen && mediaKey != null &&
+        !inPip && !locked && !inspectorOpen && !playlistOpen && mediaKey != null &&
             (controlsVisible || ready?.isPlaying != true || accessible)
 
     LaunchedEffect(capsuleActuallyVisible) {
@@ -386,7 +418,15 @@ fun HomeScreen(
             },
             onToggleInspector = {
                 interact()
+                playlistOpen = false
                 inspectorOpen = !inspectorOpen
+            },
+            onTogglePlaylist = {
+                if (hasPlaylistDrawer) {
+                    interact()
+                    inspectorOpen = false
+                    playlistOpen = !playlistOpen
+                }
             },
             onToggleSubtitles = {
                 interact()
@@ -394,7 +434,8 @@ fun HomeScreen(
             },
             onClosePanels = {
                 interact()
-                if (inspectorOpen) inspectorOpen = false
+                inspectorOpen = false
+                playlistOpen = false
             },
         )
     }.focusRequester(focusRequester).focusable()) {
@@ -458,6 +499,8 @@ fun HomeScreen(
                 onVideoTransform = onVideoTransform,
                 onResetVideoTransform = onResetVideoTransform,
                 onThreeFingerTap = { onToggleStatsOverlay(!statsOverlayVisible) },
+                speedBoostActive = speedBoostActive,
+                onSpeedBoostChange = onSpeedBoostChange,
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = if (controlsVisible) "재생 조작 숨기기" else "재생 조작 표시" }
             )
 
@@ -500,64 +543,146 @@ fun HomeScreen(
                     )
                 }
             }
-            // Top scrim, back and file identity: only while the controls are up.
-            if (capsuleActuallyVisible) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(150.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.6f),
-                                1f to Color.Transparent
+            // Top scrim, back and file identity: fades with the control capsule.
+            AnimatedVisibility(
+                visible = capsuleActuallyVisible,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+            ) {
+                Box(Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.6f),
+                                    1f to Color.Transparent
+                                )
                             )
-                        )
-                )
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                        .padding(start = 12.dp, end = 12.dp, top = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DalbitIconButton(
-                        icon = R.drawable.ic_arrow_back,
-                        contentDescription = "뒤로",
-                        onClick = onCloseMedia,
-                        tint = DalbitTheme.colors.onGlassPrimary,
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = displayName.orEmpty(),
-                            color = DalbitTheme.colors.onGlassPrimary,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .padding(start = 12.dp, end = 12.dp, top = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        DalbitIconButton(
+                            icon = R.drawable.ic_arrow_back,
+                            contentDescription = "뒤로",
+                            onClick = onCloseMedia,
+                            tint = DalbitTheme.colors.onGlassPrimary,
                         )
-                        Text(
-                            text = playerLocationLabel(mediaUri, nasServers),
-                            color = DalbitTheme.colors.onGlassSecondary,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Spacer(Modifier.width(4.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = displayName.orEmpty(),
+                                color = DalbitTheme.colors.onGlassPrimary,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = playerLocationLabel(mediaUri, nasServers),
+                                color = DalbitTheme.colors.onGlassSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val speedLabel = if (abs(options.speed - 1.0) > 0.01) {
+                            "${String.format(java.util.Locale.US, "%.2f", options.speed).trimEnd('0').trimEnd('.')}×"
+                        } else {
+                            null
+                        }
+                        val shaderLabel = when (currentShader) {
+                            ShaderPreset.None -> null
+                            ShaderPreset.FSR -> "FSR"
+                            ShaderPreset.Anime4K -> "Anime4K"
+                        }
+                        if (hasPlaylistDrawer) {
+                            DalbitIconButton(
+                                icon = R.drawable.ic_playlist,
+                                contentDescription = "회차 및 챕터 목록",
+                                onClick = {
+                                    interact()
+                                    inspectorOpen = false
+                                    playlistOpen = !playlistOpen
+                                },
+                                tint = DalbitTheme.colors.onGlassPrimary,
+                            )
+                        }
+                        if (speedLabel != null || shaderLabel != null) {
+                            val statusText = listOfNotNull(speedLabel, shaderLabel).joinToString(" · ")
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "재생 설정 열기",
+                                    ) {
+                                        interact()
+                                        playlistOpen = false
+                                        inspectorTab = InspectorTab.Video
+                                        inspectorOpen = true
+                                    }
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(15.dp))
+                                        .background(DalbitTheme.colors.glassChip)
+                                        .border(1.dp, DalbitTheme.colors.glassBorder, RoundedCornerShape(15.dp))
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = statusText,
+                                        color = DalbitTheme.colors.onGlassPrimary,
+                                        style = TimecodeStyle,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        if (onEnterPip != null) {
+                            DalbitIconButton(
+                                icon = R.drawable.ic_pip,
+                                contentDescription = "화면 속 화면",
+                                onClick = {
+                                    interact()
+                                    onEnterPip()
+                                },
+                                tint = DalbitTheme.colors.onGlassPrimary,
+                            )
+                        }
                     }
                 }
             }
 
-            if (capsuleActuallyVisible) {
+            AnimatedVisibility(
+                visible = capsuleActuallyVisible,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
                         .onSizeChanged { oscOuterHeightPx = it.height }
-                        .safeDrawingPadding()
-                        .padding(horizontal = 16.dp, vertical = 24.dp)
+                        .then(
+                            if (controlBarStyle == ControlBarStyle.Floating) {
+                                Modifier.safeDrawingPadding().padding(horizontal = 16.dp, vertical = 24.dp)
+                            } else {
+                                Modifier.fillMaxWidth()
+                            }
+                        )
                 ) {
                     ControlCapsule(
                         playing = ready?.isPlaying == true,
@@ -576,19 +701,52 @@ fun HomeScreen(
                         // A secondary subtitle is on screen even though no primary track is selected.
                         subtitlesEnabled = subTracks.any { it.selected || it.secondary },
                         onToggleSubtitles = { interact(); onToggleSubtitles() },
-                        onOpenInspector = { interact(); inspectorOpen = !inspectorOpen },
+                        onOpenInspector = { interact(); playlistOpen = false; inspectorOpen = !inspectorOpen },
                         hasPrevious = hasPrevious,
                         hasNext = hasNext,
                         onPrevious = { interact(); onPrevious() },
                         onNext = { interact(); onNext() },
                         onLock = { interact(); onSetTouchLocked(true) },
-                        // The opening span's two edges are the only chapter boundaries the UI receives today.
                         chapterStarts = skip?.let { listOf(it.startSeconds, it.endSeconds) } ?: emptyList(),
+                        style = controlBarStyle,
+                        chapters = chapters,
+                        onOpenSubtitlesTab = {
+                            interact()
+                            playlistOpen = false
+                            inspectorTab = InspectorTab.Subtitles
+                            inspectorOpen = true
+                        },
+                        onOpenVideoTab = {
+                            interact()
+                            playlistOpen = false
+                            inspectorTab = InspectorTab.Video
+                            inspectorOpen = true
+                        },
                     )
                 }
             }
 
-            val skipVisible = skip != null && !inPip && !locked && !inspectorOpen &&
+            AnimatedVisibility(
+                visible = ended != null && !inPip && !locked && !inspectorOpen && !playlistOpen && autoNextCountdown == null,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .safeDrawingPadding()
+                    .padding(horizontal = 24.dp),
+            ) {
+                val nextEpisode = episodePlaylist.items.getOrNull(episodePlaylist.currentIndex + 1)
+                EndedPlaybackCard(
+                    currentTitle = displayMediaTitle(ended?.displayName.orEmpty()),
+                    nextTitle = nextEpisode?.let { displayMediaTitle(it.name) },
+                    hasNext = hasNext,
+                    onNext = { interact(); onNext() },
+                    onReplay = { interact(); onReplay() },
+                    onCloseMedia = onCloseMedia,
+                )
+            }
+
+            val skipVisible = skip != null && !inPip && !locked && !inspectorOpen && !playlistOpen &&
                 (!skipOfferExpired || capsuleActuallyVisible)
             // Kept through the fade-out, after the prompt itself is already null.
             var shownSkip by remember(mediaKey) { mutableStateOf<SkipTarget?>(null) }
@@ -617,7 +775,7 @@ fun HomeScreen(
             var shownCountdown by remember(mediaKey) { mutableIntStateOf(0) }
             autoNextCountdown?.let { shownCountdown = it }
             AnimatedVisibility(
-                visible = autoNextCountdown != null && !inPip && !locked && !inspectorOpen,
+                visible = autoNextCountdown != null && !inPip && !locked && !inspectorOpen && !playlistOpen,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -631,6 +789,24 @@ fun HomeScreen(
                     onCancel = { interact(); onCancelAutoNext() },
                 )
             }
+
+            if (!inPip && !locked) PlaylistChaptersDrawer(
+                isOpen = playlistOpen,
+                onClose = { playlistOpen = false; interact() },
+                playlist = episodePlaylist,
+                chapters = chapters,
+                positionSeconds = timeline.positionSeconds,
+                recent = recent,
+                onSelectEpisode = { episode ->
+                    interact()
+                    onSelectEpisode(episode)
+                },
+                onSeekTo = { start ->
+                    interact()
+                    onSeekTo(start)
+                },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
 
             if (!inPip && !locked) app.dalbit.player.ui.components.QuickInspectorDrawer(
                 currentFit = options.fit,
@@ -651,6 +827,8 @@ fun HomeScreen(
                 spdifOutput = spdifOutput,
                 statsOverlayVisible = statsOverlayVisible,
                 onToggleStatsOverlay = onToggleStatsOverlay,
+                selectedTab = inspectorTab,
+                onSelectTab = { inspectorTab = it },
                 onClose = { inspectorOpen = false; interact() },
                 currentSpeed = options.speed,
                 onSelectSpeed = onSelectSpeed,
@@ -749,6 +927,8 @@ fun HomeScreen(
                     onOpenInstallPermission = onOpenInstallPermission,
                     onCancelUpdateInstall = onCancelUpdateInstall,
                     settings = playerSettings,
+                    sidebarCollapsed = sidebarCollapsed,
+                    onToggleSidebarCollapsed = onToggleSidebarCollapsed,
                 )
                 PlaybackState.Loading -> Column(
                     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(24.dp),
@@ -846,6 +1026,82 @@ private fun playerLocationLabel(uri: Uri?, servers: List<SmbServer>): String {
     return if (parent.isEmpty()) name else "$name · ${parent.joinToString("/")}"
 }
 
+@Composable
+private fun EndedPlaybackCard(
+    currentTitle: String,
+    nextTitle: String?,
+    hasNext: Boolean,
+    onNext: () -> Unit,
+    onReplay: () -> Unit,
+    onCloseMedia: () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DalbitTheme.colors.glassCapsule)
+            .border(1.dp, DalbitTheme.colors.glassBorder, shape)
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "재생 완료",
+            color = DalbitTheme.colors.textTertiary,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Text(
+            text = currentTitle,
+            color = DalbitTheme.colors.onGlassPrimary,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (hasNext && !nextTitle.isNullOrBlank()) {
+            Text(
+                text = "다음 화 · $nextTitle",
+                color = DalbitTheme.colors.onGlassSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (hasNext) {
+                PrimaryPillButton(
+                    text = "다음 화 재생",
+                    onClick = onNext,
+                    leadingIcon = R.drawable.ic_skip_next,
+                    modifier = Modifier.weight(1f),
+                )
+                SecondaryPillButton(
+                    text = "다시 보기",
+                    onClick = onReplay,
+                    leadingIcon = R.drawable.ic_restart,
+                )
+            } else {
+                PrimaryPillButton(
+                    text = "다시 보기",
+                    onClick = onReplay,
+                    leadingIcon = R.drawable.ic_restart,
+                    modifier = Modifier.weight(1f),
+                )
+                SecondaryPillButton(
+                    text = "목록으로",
+                    onClick = onCloseMedia,
+                    leadingIcon = R.drawable.ic_arrow_back,
+                )
+            }
+        }
+    }
+}
+
 /**
  * Auto-next countdown in the opening-skip chip's corner: the body starts the next episode now,
  * "취소" stops the wait.
@@ -871,7 +1127,11 @@ private fun AutoNextChip(seconds: Int, onPlayNow: () -> Unit, onCancel: () -> Un
             Text(
                 text = "${seconds}초 후 다음 화",
                 color = DalbitTheme.colors.onGlassPrimary,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
                 maxLines = 1,
             )
         }

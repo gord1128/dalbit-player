@@ -1,30 +1,31 @@
 ---
 version: alpha
 name: "달빛 (Dalbit)"
-description: "IINA 다크 머티리얼 — 영상만 색을 가지는 태블릿 어두운 방용 무채색 미디어 플레이어"
+description: "Pure Cinema Darkroom & Liquid Glass — 영상만 색을 가지는 태블릿 어두운 방용 무채색 미디어 플레이어"
 colors:
-  primary: "#E8D7A0"
-  on-primary: "#1A1814"
-  primary-container: "#34312A"
-  background: "#161618"
-  on-background: "#E6E6E8"
-  surface-lowest: "#101012"
-  surface-sidebar: "#1C1C1F"
-  surface-elevated: "#232327"
-  surface-high: "#2A2A2F"
-  surface-highest: "#3A3A40"
-  on-surface-variant: "#A2A2A8"
-  text-tertiary: "#89898F"
-  list-divider: "#222225"
-  outline-variant: "#2A2A2E"
-  inverse-surface: "#E4E4E7"
-  inverse-on-surface: "#161618"
+  primary: "#EFE3C8"
+  on-primary: "#121215"
+  primary-container: "#26262B"
+  tertiary: "#EFE3C8"
+  background: "#0C0C0E"
+  on-background: "#F4F4F6"
+  surface-lowest: "#08080A"
+  surface-sidebar: "#131316"
+  surface-elevated: "#1A1A1E"
+  surface-high: "#222227"
+  surface-highest: "#2C2C32"
+  on-surface-variant: "#A8A8B2"
+  text-tertiary: "#8E8E98"
+  list-divider: "#1D1D22"
+  outline-variant: "#242429"
+  inverse-surface: "#F2F2F4"
+  inverse-on-surface: "#0C0C0E"
   error: "#FFB4AB"
   on-error: "#690005"
-  glass-capsule: "rgba(28, 28, 31, 0.86)"
+  glass-capsule: "rgba(21, 21, 24, 0.85)"
   glass-fill: "rgba(255, 255, 255, 0.14)"
   glass-fill-subtle: "rgba(255, 255, 255, 0.10)"
-  glass-fill-active: "rgba(232, 215, 160, 0.14)"
+  glass-fill-active: "rgba(239, 227, 200, 0.12)"
   on-glass-primary: "#FFFFFF"
   on-glass-secondary: "#C9C9CE"
 typography:
@@ -98,10 +99,10 @@ typography:
 rounded:
   xs: "6px"
   sm: "8px"
-  md: "12px"
-  lg: "16px"
-  xl: "28px"
-  pill: "9999px"
+  md: "10px"
+  lg: "14px"
+  xl: "18px"
+  pill: "10px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -144,11 +145,11 @@ components:
     rounded: "{rounded.pill}"
     size: "48px"
   segmented-item-active:
-    backgroundColor: "{colors.primary}"
-    textColor: "{colors.on-primary}"
+    backgroundColor: "{colors.primary-container}"
+    textColor: "{colors.primary}"
     typography: "{typography.label-large}"
     rounded: "{rounded.sm}"
-    height: "42px"
+    height: "40px"
   drawer-item-active:
     backgroundColor: "{colors.primary-container}"
     textColor: "{colors.primary}"
@@ -195,36 +196,37 @@ components:
 
 ## Overview
 
-**Creative North Star: "Darkroom Theater Chrome"**
+**Creative North Star: "Pure Cinema Darkroom + Liquid Glass"**
 
-달빛은 밤에 불을 끈 방에서 Android 태블릿으로 영상과 애니메이션을 볼 때 크롬이 시야를 빼앗지 않도록 설계한 "IINA 다크 머티리얼" 디자인 시스템이다. 전체 화면 바탕과 사이드바, 조작 패널을 무채색 어둠으로 가라앉혀 화면 위 영상과 마지막 장면 썸네일만 색을 갖게 한다.
+달빛은 밤에 불을 끈 방에서 Android 태블릿으로 영상과 애니메이션을 볼 때 크롬이 시야를 빼앗지 않도록 설계한 무채색 다크룸 + 실제 GPU Liquid Glass(`io.github.kyant0:backdrop`) 디자인 시스템이다. 전체 화면 바탕과 사이드바, 조작 패널에서 인위적인 남색/보라빛 틴트와 가짜 입체 베벨을 제거해 화면 위 영상과 썸네일만 색을 갖게 한다.
 
-화려한 장식이나 남색·금색 카드 더미 대신 macOS Finder와 IINA의 촘촘한 구조, 명확한 버튼 문법 4종, 1px 구분선 기반 목록으로 조작을 예측 가능하게 유지한다.
+macOS Finder와 IINA의 촘촘한 구조 위에 라이브러리 사이드바·필터·세그먼트는 뒤쪽 앰비언트 아트워크를 실제로 굴절·블러 처리하는 Liquid Glass 레이어로 띄우고, 영상 재생 화면 위에서는 `SurfaceView` 제약에 맞춘 반투명 단색 캡슐로 대비를 확보한다.
 
 **Key Characteristics:**
-- 무채색 톤 계층만으로 화면 깊이를 구성하고 그림자(drop shadow)를 쓰지 않는다.
-- 달빛 강조색(`primary`)은 선택된 상태와 현재 위치 표시에만 제한적으로 사용한다.
-- 주 버튼은 순백 대신 눈부심을 줄인 밝은 회색 알약을 사용한다.
-- mpv `SurfaceView` 위에는 블러가 동작하지 않으므로 반투명 단색 조작 판과 불투명 설정 서랍으로 대비를 확보한다.
+- 순수 무채색 뉴트럴 스케일(`#0C0C0E` → `#131316` → `#1A1A1E`)과 GPU Liquid Glass 굴절만으로 깊이를 만들고 드롭 섀도우나 가짜 3D 베벨을 쓰지 않는다.
+- 달빛 강조색(`primary`, `#EFE3C8`)은 진행 바, 활성 토글, 선택된 상태 표시에만 제한적으로 사용한다.
+- 주 버튼은 순백 대신 눈부심을 줄인 밝은 회색 알약(`#F2F2F4`)을 사용한다.
+- 라이브러리 계층에서는 `rememberLayerBackdrop`으로 앰비언트 레이어만 캡처해 재귀 없이 `drawBackdrop` 블러·굴절을 적용하고, mpv `SurfaceView` 위에는 반투명 단색 조작 판을 쓴다.
 
 ## Colors
 
-전체 UI 크롬은 채도 없는 중립 회색 스케일을 따르며, 따뜻한 달빛 톤의 강조색 하나와 오류 확인용 연분홍 톤만 예외로 둔다.
+전체 UI 크롬은 채도 없는 중립 회색 스케일을 따르며, 따뜻한 달빛 아이보리(`#EFE3C8`)와 오류 확인용 연분홍 톤만 예외로 둔다.
 
 ### Primary
-- **Moonlight Gold** (`primary`): 선택된 드로어 항목 텍스트, 세그먼트·탭 선택 칸 배경, 목록 선택 체크 표시, 폴더 목록의 진행 중 시간 표시에만 사용한다.
-- **Deep Obsidian Ink** (`on-primary`): 선택된 세그먼트나 탭 위에서 높은 대비를 확보하는 어두운 글자색이다.
-- **Muted Warm Umber** (`primary-container`): 사이드바 내비게이션 드로어에서 현재 열린 목적지 알약의 은은한 배경이다.
+- **Moonlight Ivory** (`primary`, `#EFE3C8`): 선택된 드로어 항목 텍스트/아이콘, 세그먼트·탭 선택 텍스트, 목록 선택 체크 표시, 썸네일 진행 바, 폴더 목록의 진행 중 시간 표시에만 사용한다.
+- **Charcoal Ink** (`on-primary`, `#121215`): 선택된 스위치 썸 등에서 높은 대비를 확보하는 어두운 글자/아이콘 색이다.
+- **Muted Graphite** (`primary-container`, `#26262B`): 세그먼트와 필터 칩의 선택 알약 배경에 쓰는 무채색 톤이다.
+- **Moonlight Accent** (`tertiary`, `#EFE3C8`): `primary`와 통일한 보조 강조 슬롯이다.
 
 ### Neutral
-- **Midnight Charcoal** (`background`): 홈과 탐색 화면 전체의 기본 바탕색이다.
-- **Sidecar Graphite** (`surface-sidebar`): 고정/모달 드로어, 재생 설정 서랍, 대화 상자 표면색으로 바탕보다 한 단계 올려 영역을 나눈다.
-- **Elevated Slate** (`surface-elevated`): 설정·재생 설정의 그룹 섹션(`GroupedSection`)과 세그먼트 트랙 배경이다.
-- **Slate High / Highest** (`surface-high`, `surface-highest`): 비활성 트랙, 강조된 표면 단계, 호버/눌림 보조 면에 쓴다.
-- **Theater Black** (`surface-lowest`): 가장 깊은 바탕(예: 썸네일 빈 프레임 배경)에 쓴다.
-- **Soft Alabaster** (`on-background`) / **Muted Ash** (`on-surface-variant`) / **Subtle Pewter** (`text-tertiary`): 본문 제목, 부가 설명, 캡션·열 머리글 3단계 위계다.
-- **Hairline Divider** (`list-divider`, `outline-variant`): 목록 행 사이와 그룹 행 내부를 나누는 1px 선이다.
-- **Soft Fog Pill** (`inverse-surface` / `inverse-on-surface`): 어두운 방에서 순백(`#FFFFFF`)의 눈부심을 피하면서도 주된 행동을 분명히 드러내는 주 버튼 색이다.
+- **Theater Black** (`background`, `#0C0C0E`): 홈과 탐색 화면 전체의 기본 바탕색이다.
+- **Sidecar Charcoal** (`surface-sidebar`, `#131316`): 고정/모달 드로어, 재생 설정 서랍, 대화 상자 표면색으로 바탕보다 한 단계 올려 영역을 나눈다.
+- **Elevated Charcoal** (`surface-elevated`, `#1A1A1E`): 설정·재생 설정의 그룹 섹션(`GroupedSection`)과 세그먼트 트랙 배경이다.
+- **Charcoal High / Highest** (`surface-high` `#222227`, `surface-highest` `#2C2C32`): 비활성 트랙, 강조된 표면 단계, 호버/눌림 보조 면에 쓴다.
+- **Pure Abyss** (`surface-lowest`, `#08080A`): 가장 깊은 바탕(예: 썸네일 빈 프레임 배경)에 쓴다.
+- **Soft Alabaster** (`on-background`) / **Muted Ash** (`on-surface-variant`) / **Subtle Pewter** (`text-tertiary`): 본문 제목(`#F4F4F6`), 부가 설명(`#A8A8B2`), 캡션·열 머리글(`#8E8E98`, `>= 4.5:1`) 3단계 위계다.
+- **Hairline Divider** (`list-divider`, `outline-variant`): 목록 행 사이(`#1D1D22`)와 그룹 행 내부(`#242429`)를 나누는 1px 선이다.
+- **Soft Fog Pill** (`inverse-surface` / `inverse-on-surface`): 어두운 방에서 순백(`#FFFFFF`)의 눈부심을 피하면서도 주된 행동을 분명히 드러내는 주 버튼 색(`#F2F2F4`)이다.
 - **Alert Coral** (`error` / `on-error`): 삭제 확인 버튼과 인증서 경고·오류 메시지에만 제한한다.
 - **Theater Translucent Chrome** (`glass-capsule`, `glass-fill`, `glass-fill-subtle`, `glass-fill-active`, `on-glass-primary`, `on-glass-secondary`): 재생 화면 위 조작 판, 건너뛰기 캡슐, 보조 알약 버튼, 영상 위 흰색 타임코드에 사용한다.
 
@@ -257,20 +259,21 @@ components:
 
 ## Layout
 
-가로 태블릿(`600dp` 이상)을 기준으로 왼쪽 고정 내비게이션 드로어와 오른쪽 콘텐츠 영역으로 2단 분할하고, 좁은 폭이나 세로 화면(`600dp` 미만)에서는 모달 드로어와 상단 앱 바로 접는다.
+가로 태블릿(`840dp` 이상, M3 Expanded)을 기준으로 왼쪽 고정 내비게이션 드로어와 오른쪽 콘텐츠 영역으로 2단 분할하고, `840dp` 미만(세로 태블릿·분할 화면)에서는 모달 드로어와 상단 앱 바로 접는다.
 
-- **고정 드로어 너비:** `288dp` (`600dp` 이상에서 상시 표시, 미만은 햄버거 메뉴로 여는 모달 드로어).
+- **고정 드로어 너비:** `216dp` (`840dp` 이상에서 상시 표시되며 헤더 토글로 `60dp` 아이콘 레일로 축소 가능, 미만은 햄버거 메뉴로 여는 모달 드로어). 목적지 전환에는 Fade-Through(180ms/120ms) 모션을 쓰고 시스템 애니메이션 축소(`ANIMATOR_DURATION_SCALE == 0`) 시 즉시 전환한다.
 - **콘텐츠 여백:** 넓은 화면은 좌우 `40dp`, 상하 `28dp`; 좁은 화면(`600dp` 미만)은 좌우 `24dp`로 축소해 본문 폭을 확보한다.
-- **이어서 보기 그리드:** 대표 최신 항목은 폭 전체 `312dp` 높이 장면 띠로 배치하고, 나머지 목록은 `900dp` 이상에서 2열, 미만에서 1열로 전환한다.
-- **재생 조작 판 & 설정 서랍:** 하단 조작 판 최대 폭 `600dp`; 오른쪽 재생 설정 서랍 너비 `380dp`이며 열릴 때 조작 판을 숨겨 겹치지 않게 한다.
+- **이어서 보기 그리드:** 대표 최신 항목은 실제 썸네일이 있을 때만 `232dp` 시네마틱 스포트라이트(`LeadHero`)로 배치하고, 썸네일이 없을 때는 빈 상자 대신 Liquid Glass 한 줄 재개 바(`CompactResumeStrip`)를 쓴다. 나머지 목록은 `parseMediaDisplay`로 작품명·회차를 분리한 프레임리스 `16:9` 포스터 카드 그리드(`>=1060dp` 4열, `>=740dp` 3열, `>=460dp` 2열, 미만 1열, 가로 구분선 없음)로 표시하며 다 본 영상은 최근 정렬에서 하단 섹션으로 분리한다.
+- **재생 조작 판 & 서랍 (`ControlCapsule`, `QuickInspectorDrawer`, `PlaylistChaptersDrawer`):** 조작 판은 `Floating`(중앙 최대 `600dp`)과 `BottomWide`(하단 고정 와이드 바) 두 가지 스타일을 지원한다. 오른쪽 회차·챕터 서랍과 재생 설정 서랍은 `600dp` 이상에서 `380dp` 우측 서랍, `600dp` 미만에서 `68%` 높이 하단 시트로 전환하며 조작 판과 동시에 열리지 않는다.
 - **최소 터치 영역:** 모든 아이콘 버튼, 알약 버튼, 목록 행, 드로어 항목은 최소 `48dp`(그룹 행은 `52dp`, 드로어 항목은 `56dp`) 높이를 확보한다.
 
 ## Elevation & Depth
 
-달빛은 그림자(`elevation` shadow)를 쓰지 않고 표면 명도 차이(Tonal Layering)만으로 위계를 만든다.
+달빛은 그림자(`elevation` shadow)나 가짜 3D 베벨(`opticalRimBorder`)을 쓰지 않고, 순수 무채색 명도 계층과 실제 GPU Liquid Glass(`io.github.kyant0:backdrop`)로 깊이를 만든다.
 
-- **바탕 → 서랍/시트 → 그룹 카드:** `#161618` → `#1C1C1F` → `#232327` 순으로 명도를 미세하게 올려 경계선 없이 면을 구분한다.
-- **영상 위 오버레이 제약:** mpv 플레이어가 `SurfaceView` 위에서 렌더링되므로 Compose의 `Modifier.blur`로 뒤 영상을 흐릴 수 없다. 따라서 조작 판(`ControlCapsule`)과 칩(`OverlayPillButton`)은 반투명 단색(`rgba(28, 28, 31, 0.86)`)에 1px 테두리를 쓰고, 텍스트 밀도가 높은 재생 설정(`QuickInspectorDrawer`)은 불투명 단색(`#1C1C1F`)으로 처리한다.
+- **바탕 → 서랍/시트 → 그룹 카드:** `#0C0C0E` → `#131316` → `#1A1A1E` 순으로 명도를 미세하게 올려 경계선 없이 면을 구분한다.
+- **라이브러리 Liquid Glass 레이어:** `LibraryScreen`의 Layer 0 앰비언트 아트워크에만 `layerBackdrop`을 부착하고, 사이드바·재개 바·필터 칩·세그먼트가 `Modifier.liquidGlass(...)`(`vibrancy()` + `blur()` + `lens()` + 선택적 `Highlight.Ambient`)로 뒤쪽 색감을 실시간 굴절한다.
+- **영상 위 오버레이 제약:** mpv 플레이어가 `SurfaceView` 위에서 렌더링되므로 Compose의 `Modifier.blur`로 뒤 영상을 흐릴 수 없다. 따라서 조작 판(`ControlCapsule`)과 칩(`OverlayPillButton`)은 반투명 단색(`rgba(21, 21, 24, 0.85)`)에 1px `glassBorder`를 쓰고, 텍스트 밀도가 높은 서랍(`QuickInspectorDrawer`, `PlaylistChaptersDrawer`)은 불투명 단색(`#131316`)으로 처리한다.
 
 ### Named Rules
 **The No-Shadow Tonal Rule.** 목록 카드나 패널에 그림자를 두지 않고 표면 명도 단계(`background` → `surface-sidebar` → `surface-elevated`)와 1px 선만으로 계층을 구분한다.
@@ -279,11 +282,12 @@ components:
 
 기능 위계에 따라 모서리 반경을 5단계로 통일한다.
 
-- **Extra Small (`6dp`):** 썸네일 진행 바, 작은 내부 표시 요소.
-- **Small (`8dp`):** 세그먼트 활성 칸, 좁은 썸네일, 입력 필드 모서리.
-- **Medium (`12dp`):** 이어서 보기 장면 띠, 그룹 섹션(`GroupedSection`), 작은 썸네일.
-- **Large (`16dp`):** 재생 조작 판(`ControlCapsule`), 모달 대화 상자(`DalbitDialogScrim`).
-- **Extra Large / Pill (`28dp` / `9999px`):** 주/보조/위험/오버레이 알약 버튼과 드로어 선택 표시 알약.
+- **Extra Small (`6dp`):** 썸네일 진행 바, 세그먼트 활성 칸.
+- **Small (`8dp`):** 세그먼트 트랙, 필터 칩, 검색 입력 칸.
+- **Medium (`10dp`):** 주/보조 버튼(`40dp` 시각 높이 / `48dp` 터치 영역), 사이드바·레일 선택 칸, `16:9` 포스터 카드, 그룹 섹션(`GroupedSection`).
+- **Large (`14dp`):** 이어서 보기 대표 스포트라이트, 재생 조작 판(`ControlCapsule`), 종료 카드, 모달 대화 상자.
+- **Extra Large (`18dp`):** 대형 강조 컨테이너.
+- **평면 1px 헤어라인 / Liquid Glass 경계:** 인위적 입체 그라데이션 테두리 대신 일반 컨트롤은 단색 `glassBorder`(`1dp`, `rgba(255,255,255,0.08)`)를 쓰고, Liquid Glass 면만 필요 시 `Highlight.Ambient`를 제한적으로 쓴다.
 
 ## Components
 
@@ -298,11 +302,11 @@ components:
 - **Icon (`DalbitIconButton`):** 배경 없는 `48dp` 원형 터치 영역 안에 `24dp` 벡터 아이콘을 배치하며 한국어 `contentDescription`을 필수로 둔다.
 
 ### Segmented Choice & Grouping
-- **Segmented Choice (`SegmentedChoice`):** `surface-elevated` 트랙(`10dp` 반경) 위에 선택된 항목만 `primary` 배경 + `on-primary` 글자(`8dp` 반경)로 채운다. 항목 최소 높이는 터치 기준인 `48dp`다.
+- **Segmented Choice (`SegmentedChoice`):** `surface-elevated` 트랙(`10dp` 반경) 위에 선택된 항목만 `primary-container` 배경 + `primary` 글자(`8dp` 반경)로 채워 어두운 방 눈부심을 막고 드로어 선택 문법과 통일한다. 항목 터치 영역은 최소 `48dp`다.
 - **Grouped Section & Group Row (`GroupedSection`, `GroupRow`, `GroupDivider`):** `surface-elevated` 둥근 컨테이너(`12dp`) 안에 최소 높이 `52dp` 행을 넣고 왼쪽 시작 여백 `16dp`를 둔 `1dp` 선(`outline-variant`)으로 나눈다. 오른쪽에는 값 텍스트, 커스텀 컨트롤, 또는 선택 시 `primary` 체크 아이콘을 둔다(화살표 `>` 없음). 여러 값 중 하나를 고르는 행만 `selected`를 넘겨 라디오 시맨틱을 쓰고, 동작 행은 버튼 시맨틱을 쓴다.
 
 ### Navigation Drawer
-- **Style:** `surface-sidebar` 배경(`288dp` 폭), `56dp` 높이 알약 행. 선택된 항목만 `primary-container` 배경과 `primary` 글자를 쓰고, 비선택 항목은 `on-surface-variant`를 쓴다.
+- **Style:** Liquid Glass 굴절을 입힌 `surface-sidebar`(`216dp` 폭 / 축소 시 `60dp` 레일), `48dp` 이상 터치 행. 선택된 항목만 은은한 흰색 반투명 채움(`rgba(255,255,255,0.09)`)과 밝은 제목/달빛 아이콘을 쓰고, 비선택 항목은 `on-surface-variant`를 쓴다.
 
 ### Control Capsule & Precision Scrubber
 - **Floating Control Capsule:** `600dp` 너비의 `glass-capsule` 패널에 2행 구조(1행: 자막·화면맞춤 / 이전·10초·재생·10초·다음 / 잠금·재생 설정, 2행: 경과 시간 — 트랙 — 남은 시간)를 담는다.
