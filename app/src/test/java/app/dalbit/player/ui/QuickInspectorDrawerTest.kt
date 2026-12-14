@@ -43,8 +43,8 @@ class QuickInspectorDrawerTest {
     fun mediaLocationPrefersTheRegisteredServerName() {
         assertEquals(
             "명건 나스 · storage/video",
-            formatMediaLocation("smb://100.88.200.128/storage/video/S01E02.mkv", null) { host ->
-                if (host == "100.88.200.128") "명건 나스" else null
+            formatMediaLocation("smb://192.0.2.10/storage/video/S01E02.mkv", null) { host ->
+                if (host == "192.0.2.10") "명건 나스" else null
             },
         )
     }
@@ -52,8 +52,8 @@ class QuickInspectorDrawerTest {
     @Test
     fun mediaLocationFallsBackToHostAndLocalDevice() {
         assertEquals(
-            "100.88.200.128 · storage",
-            formatMediaLocation("smb://100.88.200.128/storage/a.mkv", null),
+            "192.0.2.10 · storage",
+            formatMediaLocation("smb://192.0.2.10/storage/a.mkv", null),
         )
         assertEquals("이 기기", formatMediaLocation("file:///sdcard/a.mkv", null))
     }
